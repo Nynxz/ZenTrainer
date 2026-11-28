@@ -114,6 +114,7 @@ const LABELS: Record<string, string> = {
   'objective.face_id_device': 'SparseID device',
   'objective.face_id_margin': 'SparseID margin',
   'objective.residual_focus': 'Base-residual focus',
+  'objective.haar_hf': 'High-freq detail (Haar)',
   'memory.training_dtype': 'Precision',
   'memory.offloading': 'Offloading',
   'memory.gradient_checkpointing': 'Grad checkpointing',
@@ -173,6 +174,7 @@ const PRIORITY = [
   'objective.face_id_device',
   'objective.face_id_margin',
   'objective.residual_focus',
+  'objective.haar_hf',
   'memory.training_dtype',
   'seed',
 ]
