@@ -22,7 +22,8 @@ and Manager show.
   supervision (`objective.face_id`) decodes only the padded latent crop covering the face through
   the frozen VAE decoder (CPU with 0 extra VRAM, or CUDA with `face_id_device="gpu"`) and matches
   it to the dataset's identity centroid (with optional hinge margin `face_id_margin` to stop
-  late-stage over-baking). When `face_id_device="gpu"` is enabled, auto un-checkpointing and
+  late-stage over-baking). When `face_id_device="gpu"` is enabled, SparseID gradient-checkpoints
+  the VAE decoder blocks (~2.4× less crop backward VRAM), and auto un-checkpointing /
   attention-saving checkpoints reserve headroom for SparseID and back off first on VRAM pressure
   before SparseID falls back to CPU. Paired with Sparse Prior-Latent DOP (`objective.preserve_prior`), which
   caches a small bank of frozen base-model class latents and applies PCGrad-projected DOP across

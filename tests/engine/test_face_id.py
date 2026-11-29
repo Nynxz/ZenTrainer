@@ -373,6 +373,41 @@ def test_gpu_crop_matches_cpu_and_offloads_back_to_cpu(tmp_path, monkeypatch):
     f_next.close()
 
 
+def test_checkpointed_decoder_matches_exact_grad_and_restores():
+    class _FakeResnetBlock(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.c1 = torch.nn.Conv2d(4, 4, 3, padding=1)
+            self.c2 = torch.nn.Conv2d(4, 4, 3, padding=1)
+
+        def forward(self, x):
+            return x + self.c2(torch.relu(self.c1(x)))
+
+    class _FakeDecoder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.b1 = _FakeResnetBlock()
+            self.b2 = _FakeResnetBlock()
+
+        def forward(self, x):
+            return self.b2(self.b1(x))
+
+    dec = _FakeDecoder().eval().requires_grad_(False)
+    orig_b1 = dec.b1.forward
+    x_ref = torch.randn(1, 4, 8, 8, requires_grad=True)
+    y_ref = dec(x_ref)
+    g_ref, = torch.autograd.grad(y_ref.sum(), x_ref)
+
+    x_ck = x_ref.detach().clone().requires_grad_(True)
+    with fid._checkpointed_decoder(dec, enabled=True):
+        assert dec.b1.forward is not orig_b1
+        y_ck = dec(x_ck)
+    assert dec.b1.forward == orig_b1
+    g_ck, = torch.autograd.grad(y_ck.sum(), x_ck)
+    torch.testing.assert_close(y_ck, y_ref)
+    torch.testing.assert_close(g_ck, g_ref)
+
+
 def test_preserve_prior_spec_validation_and_independent_latent_dop(monkeypatch):
     from contextlib import contextmanager
     from zentrainer.harness import trainer as tr_mod
