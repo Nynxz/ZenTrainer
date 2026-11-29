@@ -462,7 +462,7 @@ def _weight_input_grad(w, fmt: str | None, g: torch.Tensor, residual: torch.Tens
                                      bool(params.mma_packed), n, k, fmt, residual)
         group = int(getattr(params, "convrot_groupsize", 0) or 0) if getattr(params, "convrot", False) else 0
         path = None
-        if _mode in ("w8a8", "fused") and g.is_cuda and fmt in INT8_FORMATS:
+        if _mode in ("w8a8", "fused") and g.is_cuda and fmt in INT8_FORMATS and not getattr(params, "tiled", False):
             try:
                 if _mode == "w8a8":
                     gi = w8a8_input_grad(g, w._qdata, params.scale, group, residual)

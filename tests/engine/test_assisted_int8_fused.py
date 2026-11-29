@@ -251,5 +251,51 @@ def test_fused_w8a16_mode_dispatches_on_lora_bypass():
         assert int8_backward.stats["int8 layer: dequantized"] == 0
         rel_dx = (x_f.grad.float() - x_ref.grad.float()).norm() / x_ref.grad.float().norm()
         assert rel_dx < 0.01
+
+        # Tiled weights (HIP big-tile layout) must skip the row-major int8 kernel and use w.dequantize()
+        int8_backward.stats.clear()
+
+        class _TiledParams:
+            tiled = True
+            convrot = False
+            convrot_groupsize = 0
+            scale = q._params.scale
+
+        class QuantizedTensor:
+            _qdata = q._qdata
+            _params = _TiledParams()
+
+            def dequantize(self):
+                return q.dequantize()
+
+        gi_tiled = int8_backward._weight_input_grad(QuantizedTensor(), "int8_tensorwise", g_out.reshape(-1, out_dim), None)
+        assert int8_backward.stats["int8 layer: dequantized"] == 1
+        assert int8_backward.stats["int8 layer: fused"] == 0
+        assert gi_tiled.shape == (64, in_dim)
     finally:
         int8_backward.enable(prev_mode)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_w8a16_custom_op_falls_back_when_triton_launch_fails(monkeypatch):
+    pytest.importorskip("triton")
+    from zentrainer.harness.kernels import w8a16_backward
+
+    dev = torch.device("cuda")
+    torch.manual_seed(17)
+    g = torch.randn(32, 128, device=dev, dtype=torch.bfloat16)
+    q = torch.randint(-127, 127, (128, 256), device=dev, dtype=torch.int8)
+    s = torch.rand(128, device=dev, dtype=torch.float32) * 0.02 + 0.001
+
+    class _BoomKernel:
+        def __getitem__(self, grid):
+            def _launch(*args, **kwargs):
+                raise RuntimeError("simulated Triton launch failure")
+            return _launch
+
+    monkeypatch.setattr(w8a16_backward, "_w8a16_backward_kernel", _BoomKernel())
+    ref = torch.mm((g.float() * s[None, :]).to(torch.bfloat16), q.to(torch.bfloat16))
+    for out_dt in (torch.bfloat16, torch.float32):
+        got = w8a16_backward.fused_w8a16_input_grad(g, q, s, out_dtype=out_dt)
+        assert got.dtype == out_dt
+        torch.testing.assert_close(got, ref.to(out_dt))

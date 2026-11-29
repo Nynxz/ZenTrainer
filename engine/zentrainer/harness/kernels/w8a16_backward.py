@@ -15,7 +15,11 @@ Fizgig measured it within one bf16 ulp of the eager path, 1.2-1.4x per GEMM at c
 counts (4k+), about even below ~1.7k tokens; it always saves the transient bf16 weight.
 """
 
+import logging
 import torch
+
+_log = logging.getLogger(__name__)
+_fallback_warned = False
 
 try:
     import triton
@@ -115,19 +119,32 @@ if TRITON_AVAILABLE:
     @torch.library.custom_op("zentrainer::w8a16_input_grad", mutates_args=())
     def _w8a16_input_grad_op(grad2d: torch.Tensor, qdata: torch.Tensor, scale: torch.Tensor,
                              fp32_out: bool) -> torch.Tensor:
+        global _fallback_warned
         M, N = grad2d.shape
         K = qdata.shape[1]
-        out = torch.empty((M, K), device=grad2d.device, dtype=torch.float32 if fp32_out else torch.bfloat16)
-        grid = lambda META: (triton.cdiv(M, META["BLOCK_M"]) * triton.cdiv(K, META["BLOCK_K"]),)
-        _w8a16_backward_kernel[grid](
-            grad2d, qdata, scale, out,
-            M, N, K, 1 << max(0, M - 1).bit_length(),      # M_KEY: the power-of-2 bucket of M
-            grad2d.stride(0), grad2d.stride(1),
-            qdata.stride(0), qdata.stride(1),
-            out.stride(0), out.stride(1),
-            GROUP=8, EVEN_N=(N % 64 == 0), EVEN_K=(K % 256 == 0),
-        )
-        return out
+        out_dtype = torch.float32 if fp32_out else torch.bfloat16
+        try:
+            out = torch.empty((M, K), device=grad2d.device, dtype=out_dtype)
+            grid = lambda META: (triton.cdiv(M, META["BLOCK_M"]) * triton.cdiv(K, META["BLOCK_K"]),)
+            _w8a16_backward_kernel[grid](
+                grad2d, qdata, scale, out,
+                M, N, K, 1 << max(0, M - 1).bit_length(),      # M_KEY: the power-of-2 bucket of M
+                grad2d.stride(0), grad2d.stride(1),
+                qdata.stride(0), qdata.stride(1),
+                out.stride(0), out.stride(1),
+                GROUP=8, EVEN_N=(N % 64 == 0), EVEN_K=(K % 256 == 0),
+            )
+            return out
+        except (TypeError, AttributeError, NameError, IndexError, KeyError, torch.OutOfMemoryError):
+            raise
+        except Exception as e:
+            # Compiled backward graphs call this custom op directly without _weight_input_grad's
+            # Python try/except: fall back in-op so a Triton compile/launch failure never aborts a step.
+            if not _fallback_warned:
+                _fallback_warned = True
+                _log.warning("[ZenTrainer] w8a16 Triton kernel failed (%s); falling back to eager matmul", e)
+            grad_scaled = (grad2d.float() * scale[None, :]).to(torch.bfloat16)
+            return torch.mm(grad_scaled, qdata.to(torch.bfloat16)).to(out_dtype)
 
     @_w8a16_input_grad_op.register_fake
     def _(grad2d: torch.Tensor, qdata: torch.Tensor, scale: torch.Tensor, fp32_out: bool) -> torch.Tensor:
