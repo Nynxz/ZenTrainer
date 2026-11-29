@@ -577,7 +577,12 @@ class FaceIdentity:
         if self.device_pref != "gpu":
             return 0
         if self._gpu_reserve is None:
-            weights = sum(p.numel() * p.element_size() for p in self.decoder.parameters())
+            # _decode_rgb casts floating-point decoder params to gpu_decode_dtype on CUDA (e.g. fp16 -> fp32)
+            dec_el = torch.empty((), dtype=getattr(self, "gpu_decode_dtype", self.decode_dtype)).element_size()
+            weights = sum(
+                p.numel() * (dec_el if p.is_floating_point() else p.element_size())
+                for p in self.decoder.parameters()
+            )
             weights += sum(p.numel() * p.element_size() for p in self.rec.parameters())
             self._gpu_reserve = int(weights + 1280 * 1024 * 1024)
         return self._gpu_reserve
@@ -653,7 +658,7 @@ class FaceIdentity:
             try:
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
                 self._gpu_oom_streak = 0
-                tr._peak_has_face_id = True
+                tr._step_had_face_id = True
                 tr._sparseid_pre_backoff = None
             except torch.OutOfMemoryError:
                 self._move_to_cpu()
@@ -663,6 +668,7 @@ class FaceIdentity:
                     snap_fn = getattr(tr, "_snapshot_for_sparseid_backoff", None)
                     if callable(snap_fn):
                         snap_fn()
+                    tr._oom_from_sparseid = True
                     logging.warning(
                         "[ZenTrainer] SparseID GPU crop ran out of VRAM; backing off checkpointing to keep SparseID on GPU"
                     )

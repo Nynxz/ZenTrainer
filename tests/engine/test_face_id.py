@@ -400,7 +400,7 @@ def test_checkpointed_decoder_matches_exact_grad_and_restores():
 
     x_ck = x_ref.detach().clone().requires_grad_(True)
     with fid._checkpointed_decoder(dec, enabled=True):
-        assert dec.b1.forward is not orig_b1
+        assert dec.b1.forward != orig_b1
         y_ck = dec(x_ck)
     assert dec.b1.forward == orig_b1
     g_ck, = torch.autograd.grad(y_ck.sum(), x_ck)

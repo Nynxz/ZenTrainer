@@ -314,12 +314,15 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     t._maybe_use_free_vram(spare=int(3.5 * gb))  # 3.5 - 2.0 = 1.5 GB >= 1 GB -> turns on
     assert t._ckpt.saving_attention
 
-    # _can_free_vram_for_sparseid: True while kept > 0 or saving_attention is on; False once both are exhausted
+    # _can_free_vram_for_sparseid: requires active OOM retry handler (profiled steps return False!)
     t._keep_auto = True
     t._ckpt.kept = 4
     t._ckpt.saving_attention = True
     t._save_attn_off = False
     t._keep_ceiling = 12
+    t._in_oom_retry = False
+    assert not t._can_free_vram_for_sparseid()  # profiled step outside OOM retry -> local CPU fallback
+    t._in_oom_retry = True
     assert t._can_free_vram_for_sparseid()
     # Snapshot before SparseID-triggered backoffs, then simulate stripping both kept + saving_attention
     t._snapshot_for_sparseid_backoff()
@@ -337,6 +340,35 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     assert t._ckpt.saving_attention is True
     assert t._save_attn_off is False
     assert t._sparseid_pre_backoff is None
+
+    # Unrelated DiT OOM invalidates _sparseid_pre_backoff so SparseID CPU fallback never rolls back DiT backoffs
+    import sys
+    t._snapshot_for_sparseid_backoff()
+    assert t._sparseid_pre_backoff is not None
+    t._oom_from_sparseid = False
+    t._auto_vram = lambda: False
+    t.optimizer = types.SimpleNamespace(zero_grad=lambda set_to_none=True: None)
+    mm = types.ModuleType("comfy.model_management")
+    mm.soft_empty_cache = lambda: None
+    comfy = types.ModuleType("comfy")
+    comfy.model_management = mm
+    monkeypatch.setitem(sys.modules, "comfy", comfy)
+    monkeypatch.setitem(sys.modules, "comfy.model_management", mm)
+    assert t._back_off(RuntimeError("unrelated DiT OOM"))
+    assert t._sparseid_pre_backoff is None
+    t._restore_after_sparseid_cpu_fallback()  # no-op: DiT backoff stays intact!
+    assert t._ckpt.kept < 4
+
+    # gpu_reserve_bytes accounts for fp16 -> fp32 decoder cast when gpu_decode_dtype is fp32
+    fid_dt = fid_mod.FaceIdentity.__new__(fid_mod.FaceIdentity)
+    fid_dt.device_pref = "gpu"
+    fid_dt._gpu_reserve = None
+    fid_dt.gpu_decode_dtype = torch.float32
+    fid_dt.decode_dtype = torch.float32
+    fid_dt.decoder = torch.nn.Linear(1024, 1024, bias=False).half()  # 2 MiB in fp16 -> 4 MiB in fp32
+    fid_dt.rec = torch.nn.Linear(16, 16, bias=False).float()
+    expected_bytes = 1024 * 1024 * 4 + 16 * 16 * 4 + 1280 * 1024 * 1024
+    assert fid_dt.gpu_reserve_bytes() == expected_bytes
 
     # FaceIdentity.loss on GPU OOM: re-raises (staying on GPU) when checkpointing can back off,
     # and falls back to CPU only once nothing is left to re-checkpoint.
@@ -409,12 +441,14 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
         assert raw_sm == pytest.approx(0.20) and gpu_calls == [torch.Size([2, 2])]
         assert fid._gpu_oom_streak == 0 and fid.device_pref == "gpu"
 
-        # 3 consecutive GPU OOMs (even on smaller crops) permanently latch device_pref = "cpu"
+        # 3 consecutive GPU OOMs on strictly shrinking crops (3x3, 2x2, 1x1 under area-16 cutoff)
+        # follow production routing without resetting _gpu_oom_area and latch device_pref = "cpu".
         fid._crop_grad = fake_crop_grad
-        for _ in range(3):
+        for sz in (3, 2, 1):
+            fid._plan = lambda path, target, hw, s=sz: (0, 0, s, s, torch.zeros(1, 2, 2, 2))
             fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
-            fid._gpu_oom_area = None  # allow next smaller crop to attempt GPU
         assert fid.device_pref == "cpu"
+        assert fid._gpu_oom_area == 1
     else:
         class _CudaStubTensor(torch.Tensor):
             @property

@@ -1038,6 +1038,8 @@ class Trainer:
                         self._new_resolution(res)
                     self._res_seen = res
                 self.dataset, self.batches = ds, batches
+                self._step_had_face_id = False
+                self._in_oom_retry = True
                 try:
                     ts = time.perf_counter()
                     self._train_step()
@@ -1046,15 +1048,23 @@ class Trainer:
                                    [(self._warm, time.perf_counter() - ts, getattr(self, "_step_key", None))])[-24:]
                     self._backoffs = 0  # the retries count in a row: a long run's sample passes don't use them up
                     self._keep_backoffs = 0
-                    self._sparseid_pre_backoff = None
                 except torch.OutOfMemoryError as e:
+                    self._in_oom_retry = False
                     if not self._back_off(e):
                         raise
                     continue  # that step again, with fewer weights on the card
                 finally:
+                    self._in_oom_retry = False
                     self.dataset = final[1]  # validation and samples use the run's own resolution
             if torch.cuda.is_available():
-                self._peak = max(self._peak, torch.cuda.max_memory_reserved())
+                step_peak = torch.cuda.max_memory_reserved()
+                had_fid = bool(getattr(self, "_step_had_face_id", False))
+                if step_peak > self._peak:
+                    self._peak = step_peak
+                    self._peak_has_face_id = had_fid
+                elif had_fid and step_peak >= self._peak:
+                    self._peak_has_face_id = True
+                self._step_had_face_id = False
                 self._warm += 1
                 trial = getattr(self, "_trial", None)
                 if trial and self._warm >= trial["at"] + TRIAL_STEPS[1]:
@@ -1114,6 +1124,7 @@ class Trainer:
                 self._kept(0)  # more tokens a block: measured again
             self._keep_warm, self._keep_cost = 0, {}
             self.__dict__.pop("_keep_ceiling", None)
+            self._sparseid_pre_backoff = None
             self._arm_eager_keep_probe()
             # and from a new peak: the lower stage's (its kept blocks with it) left the higher one
             # no room at all (Krea 2: 24.8 GB of 25.8 at 1024, none kept)
@@ -1279,8 +1290,10 @@ class Trainer:
         return reserve // 2 if getattr(self, "_peak_has_face_id", False) else reserve
 
     def _can_free_vram_for_sparseid(self) -> bool:
-        """True when _back_off() can reclaim VRAM from auto un-checkpointed blocks or
-        attention-saving checkpoints (without offloading model weights) so GPU SparseID can retry."""
+        """True when inside the loop's OOM retry handler and _back_off() can reclaim VRAM from
+        auto un-checkpointed blocks or attention-saving checkpoints (without offloading weights)."""
+        if not getattr(self, "_in_oom_retry", False):
+            return False
         ck = getattr(self, "_ckpt", None)
         if ck is None:
             return False
@@ -1372,6 +1385,7 @@ class Trainer:
 
     def _disable_free_vram(self) -> None:
         """Undo dynamic free-VRAM checkpointing before weights move back off the GPU."""
+        self._sparseid_pre_backoff = None
         ck = getattr(self, "_ckpt", None)
         if getattr(self, "_keep_settle", 0):
             self._finish_eager_settle()
@@ -1590,6 +1604,11 @@ class Trainer:
         from .memory.offload import clear_recompute_weights
 
         clear_recompute_weights()
+        from_sparseid = bool(getattr(self, "_oom_from_sparseid", False))
+        self._oom_from_sparseid = False
+        if not from_sparseid:
+            # An unrelated DiT OOM requires these lower settings — never roll them back if SparseID later uses CPU.
+            self._sparseid_pre_backoff = None
         if getattr(self, "_keep_backoffs", 0) < TIGHTEN_RETRIES and self._back_off_kept():
             import comfy.model_management as mm
 
