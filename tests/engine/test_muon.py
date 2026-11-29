@@ -60,6 +60,102 @@ def test_muon_oft_blocks_stay_skew_symmetric():
         assert blocks.norm() > 0
 
 
+def _reference_muon_step(params, state, lr: float, beta: float, wd: float) -> None:
+    """Independent scalar pre-PR Muon reference step (preserving exact dtype rounding boundaries)."""
+    a, b, c = 3.4445, -4.7750, 2.0315
+    with torch.no_grad():
+        for i, p in enumerate(params):
+            if p.grad is None:
+                continue
+            g = p.grad.data.float()
+            if float(g.norm()) < 1e-12:
+                continue
+            is_oft = p.ndim == 3 and p.shape[1] == p.shape[2] and p.shape[1] >= 2
+            if is_oft:
+                g = 0.5 * (g - g.transpose(1, 2))
+            buf = state.get(i)
+            if buf is None:
+                buf = torch.zeros_like(g)
+                state[i] = buf
+            buf.mul_(beta).add_(g)
+            nesterov = g.add(buf, alpha=beta)
+            if is_oft:
+                x = 0.5 * (nesterov - nesterov.transpose(1, 2))
+                nrm = x.flatten(1).norm(dim=1).view(-1, 1, 1)
+                x = torch.where(nrm > 1e-12, x / (nrm + 1e-7), torch.zeros_like(x))
+                for _ in range(5):
+                    aa = x @ x.transpose(1, 2)
+                    x = a * x + (b * aa + c * (aa @ aa)) @ x
+                u = 0.5 * (x - x.transpose(1, 2)) * math.sqrt(p.shape[1])
+            elif nesterov.ndim == 2 and min(nesterov.shape) >= 2:
+                x = nesterov.T if nesterov.shape[0] > nesterov.shape[1] else nesterov
+                nrm = float(x.norm())
+                if nrm < 1e-12:
+                    u = torch.zeros_like(nesterov)
+                else:
+                    x = x / (nrm + 1e-7)
+                    for _ in range(5):
+                        aa = x @ x.T
+                        x = a * x + (b * aa + c * (aa @ aa)) @ x
+                    u = (x.T if nesterov.shape[0] > nesterov.shape[1] else x) * math.sqrt(max(nesterov.shape))
+            else:
+                u = nesterov / nesterov.pow(2).mean().sqrt().clamp_min(1e-8)
+            if wd > 0.0:
+                p.data.mul_(1.0 - lr * wd)
+            p.data.add_(u.to(p.dtype), alpha=-lr)
+            if is_oft:
+                p.data.copy_(0.5 * (p.data - p.data.transpose(1, 2)))
+
+
+def test_muon_batched_matches_reference_serial_step():
+    """Shape-batched sync-free step must reproduce exact serial Newton-Schulz math (params + buf)
+    across mixed 2D (tall, wide, square), 3D OFT, 1D, bf16 rounding boundaries, and zero-grad params."""
+    torch.manual_seed(42)
+    specs = [
+        ((16, 64), torch.float32),
+        ((16, 64), torch.float32),
+        ((64, 16), torch.bfloat16),
+        ((64, 16), torch.bfloat16),
+        ((8, 8), torch.float32),
+        ((8, 8), torch.float32),
+        ((4, 8, 8), torch.float32),
+        ((4, 8, 8), torch.bfloat16),
+        ((16,), torch.float32),
+        ((1,), torch.bfloat16),
+    ]
+    params_batch = [torch.nn.Parameter((torch.randn(s) * 0.05).to(dt)) for s, dt in specs]
+    with torch.no_grad():
+        for p in params_batch:
+            if p.ndim == 3:
+                p.copy_(0.5 * (p - p.transpose(1, 2)))
+        params_batch[-1].fill_(1.0)  # exact bf16 rounding boundary case ([1.0], grad [1.0], lr=0.00195)
+    params_ref = [torch.nn.Parameter(p.detach().clone()) for p in params_batch]
+
+    lr, beta, wd = 0.00195, 0.92, 0.01
+    opt_batch = Muon(params_batch, lr=lr, momentum=beta, weight_decay=wd)
+    ref_state: dict[int, torch.Tensor] = {}
+
+    for step in range(4):
+        for i, (pb, pr) in enumerate(zip(params_batch, params_ref)):
+            if step == 1 and i in (0, 6, 8):
+                g = torch.zeros_like(pb)
+            elif i == len(params_batch) - 1:
+                g = torch.ones_like(pb)
+            else:
+                g = torch.randn_like(pb)
+            pb.grad = g.clone()
+            pr.grad = g.clone()
+        opt_batch.step()
+        _reference_muon_step(params_ref, ref_state, lr, beta, wd)
+
+        for i, (pb, pr) in enumerate(zip(params_batch, params_ref)):
+            atol = 1e-6 if pb.dtype == torch.float32 else 0.0
+            rtol = 1e-5 if pb.dtype == torch.float32 else 0.0
+            torch.testing.assert_close(pb.detach(), pr.detach(), atol=atol, rtol=rtol)
+            if i in ref_state:
+                torch.testing.assert_close(opt_batch.state[pb]["buf"], ref_state[i], atol=1e-6, rtol=1e-5)
+
+
 def test_optim_build_muon_and_schedule_lr_floor():
     p = torch.nn.Parameter(torch.randn(16, 8))
     spec = OptimSpec(optimizer="Muon", learning_rate=3e-4, lr_scheduler="cosine", warmup_steps=10, steps=100, lr_floor=0.2)
