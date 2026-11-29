@@ -234,3 +234,144 @@ def test_patch_offload_block_works_with_torch_compile():
     b(x2).sum().backward()
     assert torch.allclose(x2.grad, ref_x, atol=1e-5, rtol=1e-5)
     assert torch.allclose(b.l1.weight.grad, ref_w, atol=1e-5, rtol=1e-5)
+
+
+def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch):
+    from pathlib import Path
+    import torch
+
+    from zentrainer.harness import face_id as fid_mod
+
+    gb = 1024 ** 3
+    t = T.Trainer.__new__(T.Trainer)
+    t._keep_auto = True
+    t._keep_warm = 3
+    t._keep_settle = 0
+    t._keep_cost = {0: int(0.5 * gb)}
+    t._peak = int(16 * gb)
+    t._peak_has_face_id = False
+    t._keep_backoffs = 0
+    t._backoffs = 0
+    t._ckpt = types.SimpleNamespace(
+        kept=1,
+        all=[object()] * 20,
+        saving_attention=False,
+        allow_keep=True,
+        set_save_attention=lambda on: setattr(t._ckpt, "saving_attention", on) or True,
+        keep=lambda n: setattr(t._ckpt, "kept", n) or n,
+    )
+    t._kept = t._ckpt.keep
+    t._card = lambda: (int(24 * gb), 0)
+    t._bucket_scale = lambda: 1.0
+    monkeypatch.setattr(T.torch.cuda, "empty_cache", lambda: None)
+    monkeypatch.setattr(T.torch.cuda, "reset_peak_memory_stats", lambda: None)
+
+    # 24 GB card, 16 GB peak, 1 GB TIGHTEN_MARGIN -> 7 GB raw spare.
+    # With GPU SparseID reserving 2 GB (not yet seen in this peak window), _fit_kept leaves 2 GB free
+    # instead of filling all 7 GB with un-checkpointed blocks.
+    t.face_id = types.SimpleNamespace(gpu_reserve_bytes=lambda: int(2 * gb))
+    t._fit_kept()
+    # spare = 7 - 2 = 5 GB; cost = 0.5 * 1.15 = 0.575 GB -> cap = min(20, 2*1) = 2; test larger cap via settle=1
+    t._ckpt.kept = 1
+    t._keep_settle = 1
+    t._peak = int(16 * gb)
+    t._peak_has_face_id = False
+    t._fit_kept()
+    kept_with_reserve = t._ckpt.kept  # 1 + int(5 / 0.575) = 9
+
+    t._ckpt.kept = 1
+    t._keep_settle = 1
+    t._peak = int(16 * gb)
+    t._peak_has_face_id = True  # SparseID already counted inside _peak -> no double-subtraction
+    t._fit_kept()
+    kept_without_reserve = t._ckpt.kept  # 1 + int(7 / 0.575) = 13
+    assert kept_with_reserve < kept_without_reserve
+
+    # _maybe_use_free_vram also holds back saving_attention until spare exceeds 1 GB + SparseID reserve
+    t._want_keep_auto = False
+    t._keep_auto = False
+    t._peak_has_face_id = False
+    t.spec = types.SimpleNamespace(memory=types.SimpleNamespace(checkpoint_save="attention"))
+    t.models = types.SimpleNamespace(
+        patcher=types.SimpleNamespace(
+            model=types.SimpleNamespace(model_lowvram=False),
+            loaded_size=lambda: int(10 * gb),
+            model_size=lambda: int(10 * gb),
+        )
+    )
+    monkeypatch.setattr(T.torch.cuda, "is_available", lambda: True)
+    t._maybe_use_free_vram(spare=int(2.5 * gb))  # 2.5 - 2.0 = 0.5 GB < 1 GB -> waits
+    assert not t._ckpt.saving_attention
+    t._maybe_use_free_vram(spare=int(3.5 * gb))  # 3.5 - 2.0 = 1.5 GB >= 1 GB -> turns on
+    assert t._ckpt.saving_attention
+
+    # _can_free_vram_for_sparseid: True while kept > 0 or saving_attention is on; False once both are exhausted
+    t._keep_auto = True
+    t._ckpt.kept = 4
+    t._ckpt.saving_attention = True
+    assert t._can_free_vram_for_sparseid()
+    t._ckpt.kept = 0
+    assert t._can_free_vram_for_sparseid()
+    t._ckpt.saving_attention = False
+    assert not t._can_free_vram_for_sparseid()
+
+    # FaceIdentity.loss on GPU OOM: re-raises (staying on GPU) when checkpointing can back off,
+    # and falls back to CPU only once nothing is left to re-checkpoint.
+    fid = fid_mod.FaceIdentity.__new__(fid_mod.FaceIdentity)
+    fid.start_step = 0
+    fid.every = 1
+    fid.weight = 0.1
+    fid.device_pref = "gpu"
+    fid.stride = 8
+    fid._logged_first_crop = True
+    fid._crop_cache = {}
+    p = Path("img0.png")
+    ft = fid_mod.FaceTarget(orig_size=(64, 64), points=None, target=torch.zeros(512))
+    fid.targets = {p: ft}
+    fid._plan = lambda path, target, hw: (0, 0, 2, 2, torch.zeros(1, 2, 2, 2))
+    moved = []
+    fid._move_to_cpu = lambda: moved.append(1)
+
+    def fake_crop_grad(z_crop, grid, target, dev):
+        if dev.type == "cuda":
+            raise torch.OutOfMemoryError("simulated GPU SparseID OOM")
+        return torch.ones_like(z_crop), 0.25, 0.25
+
+    fid._crop_grad = fake_crop_grad
+    monkeypatch.setattr(fid_mod, "_effective_noise", lambda ms, sig: [0.35])
+
+    tr_stub = types.SimpleNamespace(
+        step=0,
+        dataset=types.SimpleNamespace(items=[types.SimpleNamespace(path=p)], owners=[0]),
+        denoiser=types.SimpleNamespace(model_sampling=object()),
+        models=types.SimpleNamespace(patcher=types.SimpleNamespace(model=types.SimpleNamespace(process_latent_out=lambda x: x))),
+        _can_free_vram_for_sparseid=lambda: True,
+    )
+
+    import pytest
+    if torch.cuda.is_available():
+        pred_gpu = torch.zeros(1, 4, 8, 8, device="cuda")
+        with pytest.raises(torch.OutOfMemoryError):
+            fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
+        assert fid.device_pref == "gpu"
+        assert len(moved) >= 1
+
+        tr_stub._can_free_vram_for_sparseid = lambda: False
+        surrogate, raw = fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
+        assert surrogate is not None and raw == pytest.approx(0.25)
+        assert fid.device_pref == "cpu"
+    else:
+        class _CudaStubTensor(torch.Tensor):
+            @property
+            def is_cuda(self):
+                return True
+
+            @property
+            def device(self):
+                return torch.device("cuda")
+
+        pred_stub = torch.Tensor._make_subclass(_CudaStubTensor, torch.zeros(1, 4, 8, 8))
+        with pytest.raises(torch.OutOfMemoryError):
+            fid.loss(tr_stub, pred_stub, torch.tensor([0.35]), [0])
+        assert fid.device_pref == "gpu"
+        assert len(moved) >= 1

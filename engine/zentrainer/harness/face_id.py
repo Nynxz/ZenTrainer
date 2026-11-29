@@ -281,6 +281,7 @@ class FaceIdentity:
         self.decode_dtype = torch.bfloat16 if (want_bf16 and _cpu_bf16_fast()) else torch.float32
         self._logged_first_crop = False
         self._cl_ready = False
+        self._gpu_reserve: int | None = None
 
         self.face_model = df.model()
         _, _, rec_file, depth, det_kind = af.MODELS[self.face_model]
@@ -523,6 +524,17 @@ class FaceIdentity:
         else:
             self.restore_vae()
 
+    def gpu_reserve_bytes(self) -> int:
+        """Estimated extra CUDA VRAM needed for a GPU SparseID crop decode+backward while DiT
+        forward activations are live, so auto un-checkpointing leaves room for it."""
+        if self.device_pref != "gpu":
+            return 0
+        if self._gpu_reserve is None:
+            weights = sum(p.numel() * p.element_size() for p in self.decoder.parameters())
+            weights += sum(p.numel() * p.element_size() for p in self.rec.parameters())
+            self._gpu_reserve = int(weights + 1280 * 1024 * 1024)
+        return self._gpu_reserve
+
     def _plan(self, path: Path, ft: FaceTarget, latent_hw: tuple[int, int]):
         key = (path, latent_hw)
         if key not in self._crop_cache:
@@ -589,10 +601,17 @@ class FaceIdentity:
         if dev.type == "cuda":
             try:
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
+                tr._peak_has_face_id = True
             except torch.OutOfMemoryError:
-                logging.warning("[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM; falling back to CPU")
                 self._move_to_cpu()
                 torch.cuda.empty_cache()
+                can_free = getattr(tr, "_can_free_vram_for_sparseid", None)
+                if callable(can_free) and can_free():
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop ran out of VRAM; backing off checkpointing to keep SparseID on GPU"
+                    )
+                    raise
+                logging.warning("[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM; falling back to CPU")
                 self.device_pref = "cpu"
                 dev = torch.device("cpu")
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
