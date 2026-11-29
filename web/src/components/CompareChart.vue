@@ -160,7 +160,7 @@ const hoverDelta = computed(() => {
       />
       <g v-for="l in series" :key="l.label">
         <path v-if="l.pts.length" :d="pathOf(l.pts)" fill="none" :stroke="l.color" stroke-width="2" stroke-linejoin="round" />
-        <template v-if="dots">
+        <template v-if="dots || l.pts.length === 1">
           <circle v-for="p in l.pts" :key="p.step" :cx="x(p.step)" :cy="y(p.v)" r="3.5" :fill="l.color" class="dot" />
         </template>
       </g>
