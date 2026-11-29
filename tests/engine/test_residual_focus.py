@@ -103,10 +103,8 @@ def test_residual_focus_masked_out_watermark_does_not_bleed_or_boost():
     mask[:, 5, 6:] = 0.5
     wm = Trainer._residual_focus_weight(fake, x0, x0, torch.ones(1), [], mask, alpha=2.0)
     assert float(wm[:, 6:, 6:].abs().max()) == 0.0
-    # Border cell must NOT receive boosted weight relative to interior foreground cells
-    assert float(wm[0, 5, 6]) <= float(wm[0, 0, 0]) * 0.5 + 1e-5
-    # Interior foreground cells stay uniform (1.0 relative to each other)
-    assert torch.allclose(wm[0, :5, :5], torch.full((5, 5), float(wm[0, 0, 0])), atol=1e-5)
+    # Uniform foreground residuals must preserve the exact normalized mask (including fractional border cells)
+    torch.testing.assert_close(wm, mask / mask.mean(), atol=1e-5, rtol=1e-5)
 
     # With unmasked_weight > 0 (e.g. 0.1), the masked-out watermark must NOT be boosted to 3x
     fake.spec = types.SimpleNamespace(dataset=types.SimpleNamespace(unmasked_weight=0.1))
