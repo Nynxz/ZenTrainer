@@ -60,6 +60,36 @@ def test_muon_oft_blocks_stay_skew_symmetric():
         assert blocks.norm() > 0
 
 
+def test_muon_batched_matches_reference_serial_step():
+    """Shape-batched sync-free step must reproduce exact serial Newton-Schulz math across
+    mixed 2D (tall, wide, square), 3D OFT, 1D, and zero-grad parameters."""
+    torch.manual_seed(42)
+    shapes = [(16, 64), (16, 64), (64, 16), (64, 16), (8, 8), (8, 8), (4, 8, 8), (4, 8, 8), (16,)]
+    params_batch = [torch.nn.Parameter(torch.randn(s) * 0.05) for s in shapes]
+    # Keep OFT initial weights skew-symmetric
+    with torch.no_grad():
+        for p in params_batch:
+            if p.ndim == 3:
+                p.copy_(0.5 * (p - p.transpose(1, 2)))
+    params_serial = [torch.nn.Parameter(p.detach().clone()) for p in params_batch]
+
+    # Run serial reference (one optimizer per parameter so batch size == 1 everywhere)
+    opt_batch = Muon(params_batch, lr=3e-4, momentum=0.92, weight_decay=0.01)
+    opts_serial = [Muon([p], lr=3e-4, momentum=0.92, weight_decay=0.01) for p in params_serial]
+
+    for step in range(4):
+        for i, (pb, ps) in enumerate(zip(params_batch, params_serial)):
+            g = torch.zeros_like(pb) if (step == 1 and i in (0, 6, 8)) else torch.randn_like(pb)
+            pb.grad = g.clone()
+            ps.grad = g.clone()
+        opt_batch.step()
+        for os_i in opts_serial:
+            os_i.step()
+
+    for pb, ps in zip(params_batch, params_serial):
+        torch.testing.assert_close(pb.detach(), ps.detach(), atol=1e-6, rtol=1e-5)
+
+
 def test_optim_build_muon_and_schedule_lr_floor():
     p = torch.nn.Parameter(torch.randn(16, 8))
     spec = OptimSpec(optimizer="Muon", learning_rate=3e-4, lr_scheduler="cosine", warmup_steps=10, steps=100, lr_floor=0.2)
