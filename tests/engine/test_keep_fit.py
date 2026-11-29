@@ -243,6 +243,7 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     from zentrainer.harness import face_id as fid_mod
 
     gb = 1024 ** 3
+    real_cuda = torch.cuda.is_available()
     t = T.Trainer.__new__(T.Trainer)
     t._keep_auto = True
     t._keep_warm = 3
@@ -349,7 +350,7 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     )
 
     import pytest
-    if torch.cuda.is_available():
+    if real_cuda:
         pred_gpu = torch.zeros(1, 4, 8, 8, device="cuda")
         with pytest.raises(torch.OutOfMemoryError):
             fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
