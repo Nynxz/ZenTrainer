@@ -16,7 +16,9 @@ import math
 
 import torch
 
-_MAX_BUCKET_ELEMS = 64_000_000  # cap stacked fp32 workspace per bmm chunk (~256 MB)
+# Cap total live fp32 chunk workspace (~256 MB across ~5 simultaneous stacked tensors + NS5 temps).
+_MAX_CHUNK_BYTES = 256 * 1024 * 1024
+_LIVE_FP32_TENSORS = 5
 
 
 def _ns5_batched_2d(g: torch.Tensor) -> torch.Tensor:
@@ -52,10 +54,75 @@ def _ns5_batched_skew(g: torch.Tensor) -> torch.Tensor:
     return 0.5 * (x - x.transpose(1, 2))
 
 
-def _iter_chunks(plist: list[torch.Tensor], numel: int):
-    step = max(1, _MAX_BUCKET_ELEMS // max(numel, 1))
+def _iter_chunks(plist: list[torch.Tensor], numel: int, live_tensors: int = _LIVE_FP32_TENSORS):
+    per_param_bytes = max(numel, 1) * 4 * max(live_tensors, 1)
+    step = max(1, _MAX_CHUNK_BYTES // per_param_bytes)
     for i in range(0, len(plist), step):
         yield plist[i : i + step]
+
+
+def _step_2d_chunk(
+    chunk: list[torch.Tensor],
+    bufs: list[torch.Tensor],
+    dt: torch.dtype,
+    lr: float,
+    beta: float,
+    wd: float,
+    scale_u: float,
+) -> None:
+    """Run one 2D shape-chunk in its own scope so temporary tensors free before the next chunk."""
+    G = torch.stack([p.grad.data for p in chunk], dim=0).float()
+    B = torch.stack(bufs, dim=0)
+    g_nz = (G.flatten(1).norm(dim=1) >= 1e-12).view(-1, 1, 1)
+    B_new = torch.where(g_nz, B * beta + G, B)
+    del B
+    N = G.add_(B_new, alpha=beta)
+    torch._foreach_copy_(bufs, list(B_new.unbind(0)))
+    del B_new
+    U = _ns5_batched_2d(N) * scale_u
+    del N, G
+    U = torch.where(g_nz, U, 0.0).to(dt)
+    pdata = [p.data for p in chunk]
+    if wd > 0.0:
+        P = torch.stack(pdata, dim=0)
+        P_dec = torch.where(g_nz, P * (1.0 - lr * wd), P)
+        P_out = P_dec.add_(U, alpha=-lr)
+        torch._foreach_copy_(pdata, list(P_out.unbind(0)))
+    else:
+        torch._foreach_add_(pdata, list(U.unbind(0)), alpha=-lr)
+
+
+def _step_oft_chunk(
+    chunk: list[torch.Tensor],
+    bufs: list[torch.Tensor],
+    shape: torch.Size,
+    dt: torch.dtype,
+    lr: float,
+    beta: float,
+    wd: float,
+) -> None:
+    """Run one 3D OFT shape-chunk in its own scope so temporary tensors free before the next chunk."""
+    k_blk, b_dim = shape[0], shape[1]
+    G_raw = torch.stack([p.grad.data for p in chunk], dim=0).float()
+    g_nz = (G_raw.flatten(1).norm(dim=1) >= 1e-12).view(-1, 1, 1, 1)
+    G = 0.5 * (G_raw - G_raw.transpose(-2, -1))
+    del G_raw
+    B = torch.stack(bufs, dim=0)
+    B_new = torch.where(g_nz, B * beta + G, B)
+    del B
+    N = G.add_(B_new, alpha=beta)
+    torch._foreach_copy_(bufs, list(B_new.unbind(0)))
+    del B_new
+    U = _ns5_batched_skew(N.reshape(-1, b_dim, b_dim)).reshape(len(chunk), k_blk, b_dim, b_dim) * math.sqrt(b_dim)
+    del N, G
+    U = torch.where(g_nz, U, 0.0).to(dt)
+    pdata = [p.data for p in chunk]
+    P = torch.stack(pdata, dim=0)
+    P_dec = torch.where(g_nz, P * (1.0 - lr * wd), P) if wd > 0.0 else P
+    P_upd = P_dec.add(U, alpha=-lr)
+    P_skew = 0.5 * (P_upd - P_upd.transpose(-2, -1))
+    P_out = torch.where(g_nz, P_skew, P)
+    torch._foreach_copy_(pdata, list(P_out.unbind(0)))
 
 
 class Muon(torch.optim.Optimizer):
@@ -104,45 +171,12 @@ class Muon(torch.optim.Optimizer):
             for (shape, dev, dt), plist in buckets_2d.items():
                 scale_u = math.sqrt(max(shape))
                 for chunk in _iter_chunks(plist, math.prod(shape)):
-                    bufs = self._bufs(chunk, shape, dev)
-                    G = torch.stack([p.grad.data for p in chunk], dim=0).float()
-                    B = torch.stack(bufs, dim=0)
-                    g_nz = (G.flatten(1).norm(dim=1) >= 1e-12).view(-1, 1, 1)
-                    B_new = torch.where(g_nz, B * beta + G, B)
-                    N = G + beta * B_new
-                    U = _ns5_batched_2d(N) * scale_u
-                    torch._foreach_copy_(bufs, list(B_new.unbind(0)))
-                    U = torch.where(g_nz, U, 0.0)
-                    pdata = [p.data for p in chunk]
-                    if wd > 0.0:
-                        P_raw = torch.stack(pdata, dim=0)
-                        P_upd = (P_raw.float() * (1.0 - lr * wd) - lr * U).to(dt)
-                        P_out = torch.where(g_nz, P_upd, P_raw)
-                        torch._foreach_copy_(pdata, list(P_out.unbind(0)))
-                    else:
-                        torch._foreach_add_(pdata, list(U.to(dt).unbind(0)), alpha=-lr)
+                    _step_2d_chunk(chunk, self._bufs(chunk, shape, dev), dt, lr, beta, wd, scale_u)
 
             # 3D square OFT blocks: batched skew-symmetric Newton-Schulz with zero CPU-GPU syncs
             for (shape, dev, dt), plist in buckets_oft.items():
-                k_blk, b_dim = shape[0], shape[1]
-                scale_u = math.sqrt(b_dim)
-                for chunk in _iter_chunks(plist, math.prod(shape)):
-                    bufs = self._bufs(chunk, shape, dev)
-                    G_raw = torch.stack([p.grad.data for p in chunk], dim=0).float()
-                    g_nz = (G_raw.flatten(1).norm(dim=1) >= 1e-12).view(-1, 1, 1, 1)
-                    G = 0.5 * (G_raw - G_raw.transpose(-2, -1))
-                    B = torch.stack(bufs, dim=0)
-                    B_new = torch.where(g_nz, B * beta + G, B)
-                    N = G + beta * B_new
-                    U = _ns5_batched_skew(N.reshape(-1, b_dim, b_dim)).reshape(len(chunk), k_blk, b_dim, b_dim) * scale_u
-                    torch._foreach_copy_(bufs, list(B_new.unbind(0)))
-                    U = torch.where(g_nz, U, 0.0)
-                    pdata = [p.data for p in chunk]
-                    P_raw = torch.stack(pdata, dim=0)
-                    P_upd = P_raw.float() * (1.0 - lr * wd) - lr * U if wd > 0.0 else P_raw.float() - lr * U
-                    P_upd = 0.5 * (P_upd - P_upd.transpose(-2, -1))
-                    P_out = torch.where(g_nz, P_upd.to(dt), P_raw)
-                    torch._foreach_copy_(pdata, list(P_out.unbind(0)))
+                for chunk in _iter_chunks(plist, math.prod(shape), live_tensors=6):
+                    _step_oft_chunk(chunk, self._bufs(chunk, shape, dev), shape, dt, lr, beta, wd)
 
             # 1D / fallback tensors: branchless RMS-normalized Nesterov momentum
             for p in other:
@@ -153,11 +187,14 @@ class Muon(torch.optim.Optimizer):
                 if buf is None:
                     buf = torch.zeros_like(g)
                     st["buf"] = buf
+                elif buf.device != g.device or buf.dtype != torch.float32:
+                    buf = buf.to(device=g.device, dtype=torch.float32)
+                    st["buf"] = buf
                 buf_new = torch.where(g_nz, buf * beta + g, buf)
                 buf.copy_(buf_new)
                 nesterov = g.add(buf_new, alpha=beta)
                 u = nesterov / nesterov.pow(2).mean().sqrt().clamp_min(1e-8)
-                pf = p.data.float()
-                p_upd = (pf * (1.0 - lr * wd) - lr * u).to(p.dtype) if wd > 0.0 else (pf - lr * u).to(p.dtype)
-                p.data.copy_(torch.where(g_nz, p_upd, p.data))
+                p_dec = torch.where(g_nz, p.data * (1.0 - lr * wd), p.data) if wd > 0.0 else p.data
+                u_masked = torch.where(g_nz, u, 0.0).to(p.dtype)
+                p.data.copy_(p_dec.add(u_masked, alpha=-lr))
         return loss
