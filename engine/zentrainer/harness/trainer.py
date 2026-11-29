@@ -1269,11 +1269,14 @@ class Trainer:
         self._maybe_use_free_vram(spare - max(0, now - have))
 
     def _face_id_gpu_reserve(self) -> int:
-        """Extra VRAM to keep free for GPU SparseID when the current peak hasn't included one."""
-        if getattr(self, "_peak_has_face_id", False):
-            return 0
+        """Extra VRAM to keep free for GPU SparseID: full reserve before a crop has run in the
+        current peak window, and a 50% floor afterward so a small face crop on a smaller bucket
+        never lets auto un-checkpointing eat the headroom needed by a larger close-up crop."""
         fid = getattr(self, "face_id", None)
-        return fid.gpu_reserve_bytes() if fid is not None and hasattr(fid, "gpu_reserve_bytes") else 0
+        reserve = fid.gpu_reserve_bytes() if fid is not None and hasattr(fid, "gpu_reserve_bytes") else 0
+        if reserve <= 0:
+            return 0
+        return reserve // 2 if getattr(self, "_peak_has_face_id", False) else reserve
 
     def _can_free_vram_for_sparseid(self) -> bool:
         """True when _back_off() can reclaim VRAM from auto un-checkpointed blocks or

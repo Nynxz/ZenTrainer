@@ -326,6 +326,8 @@ class FaceIdentity:
         self._logged_first_crop = False
         self._cl_ready = False
         self._gpu_reserve: int | None = None
+        self._gpu_oom_area: int | None = None
+        self._gpu_oom_streak: int = 0
 
         self.face_model = df.model()
         _, _, rec_file, depth, det_kind = af.MODELS[self.face_model]
@@ -642,11 +644,15 @@ class FaceIdentity:
         j, ft, (left, top, right, bottom, grid) = picked
         raw = tr.models.patcher.model.process_latent_out(pred[j : j + 1])
         z_crop = raw[..., top:bottom, left:right]
-        dev = pred.device if (self.device_pref == "gpu" and pred.is_cuda) else torch.device("cpu")
+        crop_area = int(z_crop.shape[-2]) * int(z_crop.shape[-1])
+        oom_area = getattr(self, "_gpu_oom_area", None)
+        too_big_for_gpu = oom_area is not None and crop_area >= oom_area
+        dev = pred.device if (self.device_pref == "gpu" and pred.is_cuda and not too_big_for_gpu) else torch.device("cpu")
         t0 = time.perf_counter() if not getattr(self, "_logged_first_crop", True) else 0.0
         if dev.type == "cuda":
             try:
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
+                self._gpu_oom_streak = 0
                 tr._peak_has_face_id = True
                 tr._sparseid_pre_backoff = None
             except torch.OutOfMemoryError:
@@ -661,11 +667,25 @@ class FaceIdentity:
                         "[ZenTrainer] SparseID GPU crop ran out of VRAM; backing off checkpointing to keep SparseID on GPU"
                     )
                     raise
-                logging.warning("[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM; falling back to CPU")
-                self.device_pref = "cpu"
                 restore_fn = getattr(tr, "_restore_after_sparseid_cpu_fallback", None)
                 if callable(restore_fn):
                     restore_fn()
+                streak = getattr(self, "_gpu_oom_streak", 0) + 1
+                self._gpu_oom_streak = streak
+                self._gpu_oom_area = crop_area if oom_area is None else min(oom_area, crop_area)
+                if streak >= 3:
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM %d times in a row; falling back to CPU",
+                        streak,
+                    )
+                    self.device_pref = "cpu"
+                else:
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop (%dx%d latent) ran out of VRAM; running this crop on CPU "
+                        "(smaller crops stay on GPU)",
+                        int(z_crop.shape[-2]),
+                        int(z_crop.shape[-1]),
+                    )
                 dev = torch.device("cpu")
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
             finally:

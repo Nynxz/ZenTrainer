@@ -283,10 +283,18 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     t._ckpt.kept = 1
     t._keep_settle = 1
     t._peak = int(16 * gb)
-    t._peak_has_face_id = True  # SparseID already counted inside _peak -> no double-subtraction
+    t._peak_has_face_id = True  # SparseID seen once -> keeps 50% reserve floor (1 GB), still more blocks than full 2 GB reserve
     t._fit_kept()
-    kept_without_reserve = t._ckpt.kept  # 1 + int(7 / 0.575) = 13
-    assert kept_with_reserve < kept_without_reserve
+    kept_with_floor = t._ckpt.kept  # 1 + int(6 / 0.575) = 11
+
+    t.face_id = None
+    t._ckpt.kept = 1
+    t._keep_settle = 1
+    t._peak = int(16 * gb)
+    t._fit_kept()
+    kept_without_face_id = t._ckpt.kept  # 1 + int(7 / 0.575) = 13
+    assert kept_with_reserve < kept_with_floor < kept_without_face_id
+    t.face_id = types.SimpleNamespace(gpu_reserve_bytes=lambda: int(2 * gb))
 
     # _maybe_use_free_vram also holds back saving_attention until spare exceeds 1 GB + SparseID reserve
     t._want_keep_auto = False
@@ -366,14 +374,46 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     import pytest
     if real_cuda:
         pred_gpu = torch.zeros(1, 4, 8, 8, device="cuda")
+        # 1. When checkpointing can back off, OOM re-raises and keeps device_pref == "gpu"
         with pytest.raises(torch.OutOfMemoryError):
             fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
         assert fid.device_pref == "gpu"
         assert len(moved) >= 1
 
+        # 2. When checkpointing is exhausted, a single large-crop OOM (4x4 = area 16) runs that crop
+        # on CPU and records _gpu_oom_area=16, while keeping device_pref == "gpu" so smaller crops
+        # (2x2 = area 4) still run on GPU!
         tr_stub._can_free_vram_for_sparseid = lambda: False
+        fid._plan = lambda path, target, hw: (0, 0, 4, 4, torch.zeros(1, 2, 2, 2))
         surrogate, raw = fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
         assert surrogate is not None and raw == pytest.approx(0.25)
+        assert fid.device_pref == "gpu"
+        assert fid._gpu_oom_area == 16 and fid._gpu_oom_streak == 1
+
+        # A subsequent 4x4 crop routes straight to CPU without hitting GPU OOM again
+        gpu_calls = []
+
+        def tracked_crop_grad(z_crop, grid, target, dev):
+            if dev.type == "cuda":
+                gpu_calls.append(z_crop.shape[-2:])
+                return torch.ones_like(z_crop), 0.20, 0.20
+            return torch.ones_like(z_crop), 0.25, 0.25
+
+        fid._crop_grad = tracked_crop_grad
+        surrogate_big, raw_big = fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
+        assert raw_big == pytest.approx(0.25) and not gpu_calls
+
+        # A smaller 2x2 crop stays on GPU and resets _gpu_oom_streak to 0!
+        fid._plan = lambda path, target, hw: (0, 0, 2, 2, torch.zeros(1, 2, 2, 2))
+        surrogate_sm, raw_sm = fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
+        assert raw_sm == pytest.approx(0.20) and gpu_calls == [torch.Size([2, 2])]
+        assert fid._gpu_oom_streak == 0 and fid.device_pref == "gpu"
+
+        # 3 consecutive GPU OOMs (even on smaller crops) permanently latch device_pref = "cpu"
+        fid._crop_grad = fake_crop_grad
+        for _ in range(3):
+            fid.loss(tr_stub, pred_gpu, torch.tensor([0.35]), [0])
+            fid._gpu_oom_area = None  # allow next smaller crop to attempt GPU
         assert fid.device_pref == "cpu"
     else:
         class _CudaStubTensor(torch.Tensor):

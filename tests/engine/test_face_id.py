@@ -865,19 +865,27 @@ def test_gpu_crop_backward_oom_falls_back_to_cpu_without_aborting(tmp_path, monk
 
     real_crop_grad = f._crop_grad
 
+    cuda_attempts = []
+
     def oom_on_cuda(z_crop, grid, target, device):
         if device.type == "cuda":
+            cuda_attempts.append(tuple(z_crop.shape[-2:]))
             raise torch.OutOfMemoryError("simulated backward OOM")
         return real_crop_grad(z_crop, grid, target, device)
 
     monkeypatch.setattr(f, "_crop_grad", oom_on_cuda)
     pred = torch.randn((1, 16, 1, 64, 64), device="cuda", requires_grad=True)
     loss, raw = f.loss(tr, pred, torch.tensor([0.35]), [0])
-    assert loss is not None and raw is not None and f.device_pref == "cpu"
+    assert loss is not None and raw is not None
+    # Single large-crop OOM caps GPU crop area instead of permanently disabling GPU for smaller crops
+    assert f.device_pref == "gpu" and f._gpu_oom_area is not None and len(cuda_attempts) == 1
     loss.backward()
     assert pred.grad is not None and torch.isfinite(pred.grad).all() and pred.grad.abs().sum().item() > 0.0
     assert not any(t.is_cuda for t in f.decoder.parameters())
     assert not any(t.is_cuda for t in f.rec.parameters())
+    # Repeat on the same large crop routes straight to CPU without hitting GPU OOM again
+    loss2, raw2 = f.loss(tr, pred.detach().clone().requires_grad_(True), torch.tensor([0.35]), [0])
+    assert loss2 is not None and raw2 is not None and len(cuda_attempts) == 1
 
 
 def test_pcgrad_accumulation_projects_once_without_polluting_subject_grad():
