@@ -1046,6 +1046,7 @@ class Trainer:
                                    [(self._warm, time.perf_counter() - ts, getattr(self, "_step_key", None))])[-24:]
                     self._backoffs = 0  # the retries count in a row: a long run's sample passes don't use them up
                     self._keep_backoffs = 0
+                    self._sparseid_pre_backoff = None
                 except torch.OutOfMemoryError as e:
                     if not self._back_off(e):
                         raise
@@ -1287,6 +1288,53 @@ class Trainer:
                 and getattr(self, "_backoffs", 0) < TIGHTEN_RETRIES):
             return True
         return False
+
+    def _snapshot_for_sparseid_backoff(self) -> None:
+        """Remember pre-backoff checkpointing savings on the first SparseID OOM so they can be
+        restored intact if GPU SparseID still fails and ends up falling back to CPU."""
+        if getattr(self, "_sparseid_pre_backoff", None) is not None:
+            return
+        ck = getattr(self, "_ckpt", None)
+        if ck is None:
+            return
+        self._sparseid_pre_backoff = (
+            int(getattr(ck, "kept", 0)),
+            getattr(self, "_keep_ceiling", None),
+            bool(getattr(ck, "saving_attention", False)),
+            bool(getattr(self, "_save_attn_off", False)),
+        )
+
+    def _restore_after_sparseid_cpu_fallback(self) -> None:
+        """Undo checkpointing backoffs that were only tried for GPU SparseID once SparseID falls
+        back to CPU, so the run doesn't lose both GPU SparseID and its checkpointing savings."""
+        snap = getattr(self, "_sparseid_pre_backoff", None)
+        self._sparseid_pre_backoff = None
+        if snap is None:
+            return
+        ck = getattr(self, "_ckpt", None)
+        if ck is None:
+            return
+        kept, ceiling, save_attn, save_attn_off = snap
+        if ceiling is None:
+            self.__dict__.pop("_keep_ceiling", None)
+        else:
+            self._keep_ceiling = ceiling
+        self._save_attn_off = save_attn_off
+        if getattr(self, "_keep_auto", False) and kept != getattr(ck, "kept", 0):
+            if getattr(self, "_compiled", 0):
+                ck.keep(kept)
+            else:
+                self._kept(kept)
+        if (save_attn != getattr(ck, "saving_attention", False)
+                and getattr(ck, "set_save_attention", None) is not None):
+            if ck.set_save_attention(save_attn) and getattr(self, "_compiled", 0):
+                torch._dynamo.reset()
+        logging.info(
+            "[ZenTrainer] SparseID fell back to CPU; restored checkpointing savings "
+            "(blocks un-checkpointed=%d, save_attention=%s)",
+            getattr(ck, "kept", 0),
+            bool(getattr(ck, "saving_attention", False)),
+        )
 
     def _maybe_use_free_vram(self, spare: int | None = None) -> None:
         """Once _tighten() has loaded 100% of weights onto the GPU, use remaining free VRAM for

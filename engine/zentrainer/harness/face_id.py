@@ -648,17 +648,24 @@ class FaceIdentity:
             try:
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
                 tr._peak_has_face_id = True
+                tr._sparseid_pre_backoff = None
             except torch.OutOfMemoryError:
                 self._move_to_cpu()
                 torch.cuda.empty_cache()
                 can_free = getattr(tr, "_can_free_vram_for_sparseid", None)
                 if callable(can_free) and can_free():
+                    snap_fn = getattr(tr, "_snapshot_for_sparseid_backoff", None)
+                    if callable(snap_fn):
+                        snap_fn()
                     logging.warning(
                         "[ZenTrainer] SparseID GPU crop ran out of VRAM; backing off checkpointing to keep SparseID on GPU"
                     )
                     raise
                 logging.warning("[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM; falling back to CPU")
                 self.device_pref = "cpu"
+                restore_fn = getattr(tr, "_restore_after_sparseid_cpu_fallback", None)
+                if callable(restore_fn):
+                    restore_fn()
                 dev = torch.device("cpu")
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
             finally:

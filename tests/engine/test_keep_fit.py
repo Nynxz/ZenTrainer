@@ -310,11 +310,25 @@ def test_sparseid_gpu_takes_vram_priority_over_uncheckpointed_blocks(monkeypatch
     t._keep_auto = True
     t._ckpt.kept = 4
     t._ckpt.saving_attention = True
+    t._save_attn_off = False
+    t._keep_ceiling = 12
     assert t._can_free_vram_for_sparseid()
+    # Snapshot before SparseID-triggered backoffs, then simulate stripping both kept + saving_attention
+    t._snapshot_for_sparseid_backoff()
     t._ckpt.kept = 0
+    t._keep_ceiling = 0
     assert t._can_free_vram_for_sparseid()
+    t._snapshot_for_sparseid_backoff()  # second call keeps the original pre-backoff snapshot
     t._ckpt.saving_attention = False
+    t._save_attn_off = True
     assert not t._can_free_vram_for_sparseid()
+    # If SparseID then falls back to CPU, all pre-backoff checkpointing savings are restored cleanly!
+    t._restore_after_sparseid_cpu_fallback()
+    assert t._ckpt.kept == 4
+    assert t._keep_ceiling == 12
+    assert t._ckpt.saving_attention is True
+    assert t._save_attn_off is False
+    assert t._sparseid_pre_backoff is None
 
     # FaceIdentity.loss on GPU OOM: re-raises (staying on GPU) when checkpointing can back off,
     # and falls back to CPU only once nothing is left to re-checkpoint.
