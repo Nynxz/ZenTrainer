@@ -6,8 +6,8 @@
 // finding its own), rides on a right-hand axis as ai-toolkit draws it: a thin solid line in
 // the muted ink, with its own legend key and axis labels, so it never reads as a loss.
 // Training speed (steps over their time across a 51-step window: optimizer steps only, so samples
-// and checkpoints don't dip it, and smooth while a resolution change mixes two step sizes) is in the tooltip, and a line of its own when switched on; resolution stages are marked on
-// the x axis, where the speed changes. Each legend key shows or hides its line; the x axis is
+// and checkpoints don't dip it, and smooth while a resolution change mixes two step sizes) is in the tooltip, and a line of its own when switched on; resolution stages are shaded across
+// their blend window and labelled above the plot, where the speed changes. Each legend key shows or hides its line; the x axis is
 // steps or the run's time. With class preservation (objective.preserve), its loss (smoothed) is a
 // line on its own scale from 0, like speed: it measures something else, far smaller.
 import { maxOf, minOf } from '@/lib/extent'
@@ -62,7 +62,12 @@ function toggle(l: Line) {
 
 const W = 720
 const H = computed(() => props.height)
-const pad = computed(() => ({ l: 44, r: lrShown.value && shows('lr') ? 46 : 12, t: 10, b: 24 }))
+const pad = computed(() => ({
+  l: 44,
+  r: lrShown.value && shows('lr') ? 46 : 12,
+  t: stageMarks.value.length ? 22 : 10,
+  b: 24,
+}))
 
 // one continuous history across resumes (lib/resumed.ts), then the steps with a loss
 const points = computed(() => resumed(props.rows).filter((r) => r.loss != null) as (MetricRow & { loss: number })[])
@@ -260,6 +265,37 @@ const fmtSpeed = (v: number) => (v >= 1 ? `${v.toFixed(2)} it/s` : `${(1 / v).to
 const stageMarks = computed(() =>
   props.stages.filter((st) => mode.value === 'step' || st.start <= (points.value.at(-1)?.step ?? 0)),
 )
+// place stage badges in the top lane above the plot with a two-pass clamp so close stages or
+// right-edge transitions never overlap each other, the LR axis, or the x-axis step ticks
+const stageLayout = computed(() => {
+  const minX = pad.value.l
+  const maxX = W - pad.value.r
+  const gap = 6
+  const items = stageMarks.value.map((st) => {
+    const x1 = Math.max(minX, Math.min(maxX, x(st.start)))
+    const x2 = Math.max(x1, Math.min(maxX, x(st.end)))
+    const w = Math.max(38, st.label.length * 6.5 + 10)
+    return { ...st, x1, x2, w, lx: Math.max(minX, Math.min(maxX - w, x1)), right: false }
+  })
+  for (let i = 1; i < items.length; i++) {
+    const prev = items[i - 1]!
+    const cur = items[i]!
+    if (cur.lx < prev.lx + prev.w + gap) cur.lx = prev.lx + prev.w + gap
+  }
+  if (items.length) {
+    const last = items[items.length - 1]!
+    if (last.lx + last.w > maxX) last.lx = Math.max(minX, maxX - last.w)
+    for (let i = items.length - 2; i >= 0; i--) {
+      const cur = items[i]!
+      const next = items[i + 1]!
+      if (cur.lx + cur.w + gap > next.lx) cur.lx = Math.max(minX, next.lx - cur.w - gap)
+    }
+    // Pin a single near-right-edge label by its right edge so narrow/phone screens never push it
+    // past the plot boundary or into the right-hand LR axis header.
+    if (items.length === 1 && last.x1 > maxX - 96) last.right = true
+  }
+  return items
+})
 
 const hovered = computed(() => (hover.value == null ? null : { p: points.value[hover.value]!, s: ema.value[hover.value]!, v: speed.value[hover.value] }))
 const fmt = (v: number) => (v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(4) : v.toExponential(2))
@@ -288,6 +324,19 @@ const fmt = (v: number) => (v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(4) : v.to
       <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" @pointermove="onMove" @pointerleave="hover = null">
         <g class="grid">
           <line v-for="t in yTicks" :key="t" :x1="pad.l" :x2="W - pad.r" :y1="y(t)" :y2="y(t)" />
+        </g>
+        <g v-if="stageLayout.length" class="stages">
+          <template v-for="st in stageLayout" :key="`sg${st.start}`">
+            <rect
+              v-if="st.x2 > st.x1"
+              class="stage-band"
+              :x="st.x1"
+              :y="pad.t"
+              :width="st.x2 - st.x1"
+              :height="H - pad.t - pad.b"
+            />
+            <line class="stage-line" :x1="st.x1" :x2="st.x1" :y1="pad.t" :y2="H - pad.b" />
+          </template>
         </g>
         <template v-if="shows('ckpt')">
           <line
@@ -330,6 +379,16 @@ const fmt = (v: number) => (v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(4) : v.to
         <span class="lr-head">LR</span>
         <span v-for="t in lrTicks" :key="t" :style="{ top: `${(ly(t) / H) * 100}%` }">{{ fmtLr(t) }}</span>
       </div>
+      <div v-if="stageLayout.length" class="stage-labels">
+        <span
+          v-for="st in stageLayout"
+          :key="`s${st.start}`"
+          class="stage-tag mono"
+          :style="st.right ? { right: `${(pad.r / W) * 100}%` } : { left: `${(st.lx / W) * 100}%` }"
+          :title="`Resolution ${st.label.replace('→ ', '')} from step ${st.start}${st.end > st.start ? ` (fully by ${st.end})` : ''}`"
+          >{{ st.label }}</span
+        >
+      </div>
       <div
         v-if="hovered"
         class="tip"
@@ -364,14 +423,6 @@ const fmt = (v: number) => (v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(4) : v.to
     </div>
     <div v-if="points.length" class="x-axis">
       <span v-for="t in xTicks" :key="t" :style="{ left: `${(xd(t) / W) * 100}%` }">{{ fmtX(t) }}</span>
-      <span
-        v-for="st in stageMarks"
-        :key="`s${st.start}`"
-        class="stage"
-        :style="{ left: `${(x(st.start) / W) * 100}%` }"
-        :title="`resolution ${st.label.replace('→ ', '')} from step ${st.start} (fully by ${st.end})`"
-        >{{ st.label }}</span
-      >
     </div>
   </figure>
 </template>
@@ -494,10 +545,33 @@ button.key.off {
   opacity: 0.9;
   vector-effect: non-scaling-stroke;
 }
-.x-axis .stage {
+.stage-band {
+  fill: var(--zen-accent);
+  opacity: 0.06;
+}
+.stage-line {
+  stroke: var(--zen-accent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.4;
+  vector-effect: non-scaling-stroke;
+}
+.stage-labels {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 18px;
+  pointer-events: none;
+}
+.stage-tag {
+  position: absolute;
+  top: 1px;
+  font-size: 10px;
+  line-height: 1.4;
+  padding: 0 5px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--zen-accent) 12%, var(--zen-surface));
   color: var(--zen-accent);
-  transform: translateX(2px);
-  opacity: 0.8;
+  white-space: nowrap;
   pointer-events: auto;
 }
 /* the plot only: legend swatches are small inline svgs */
@@ -562,6 +636,7 @@ button.key.off {
 .tip {
   position: absolute;
   top: 8px;
+  z-index: 2;
   padding: 6px 8px;
   background: var(--zen-surface);
   border: 1px solid var(--zen-border);
