@@ -8,6 +8,11 @@ and Manager show.
 - **High-frequency detail loss (`objective.haar_hf`).** Adds an optional 1-level 2D Haar wavelet
   high-frequency term (`LH² + HL² + HH²`) on the latent error to sharpen fine facial geometry and
   texture with no additional model forward (validation loss stays plain for direct comparison).
+- **MiniMax-H3-Image: circlestone-labs undistill adapter & continuous timestep defaults.** Adds
+  `circlestone-labs/MiniMax-H3-Image-Undistill-Lora` (`minimax_h3_image_undistill_lora.safetensors`)
+  as the suggested training adapter for `minimax-h3-image` and switches the profile from the discrete
+  6-step scheduler to continuous timesteps (`uniform`, `shift: 0`) so it trains like a normal base
+  model while keeping Ostris's v1 adapter available in the picker.
 - **Fused W8A16 int8 backward (`memory.int8_backward: "fused"`) on LoRA/LoKr bypass and `compile_blocks`.**
   Routes `_LoRAInt8` / `_LoKrInt8` fused bypass layers through Triton's `w8a16_backward` kernel
   instead of falling back to bf16 weight dequantization, and wraps the kernel as an opaque custom
