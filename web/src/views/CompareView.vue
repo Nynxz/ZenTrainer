@@ -115,6 +115,7 @@ const LABELS: Record<string, string> = {
   'objective.face_id_device': 'SparseID device',
   'objective.face_id_margin': 'SparseID margin',
   'objective.residual_focus': 'Base-residual focus',
+  'objective.haar_hf': 'High-freq detail (Haar)',
   'memory.training_dtype': 'Precision',
   'memory.offloading': 'Offloading',
   'memory.gradient_checkpointing': 'Grad checkpointing',
@@ -175,6 +176,7 @@ const PRIORITY = [
   'objective.face_id_device',
   'objective.face_id_margin',
   'objective.residual_focus',
+  'objective.haar_hf',
   'memory.training_dtype',
   'seed',
 ]
@@ -211,6 +213,7 @@ function effectiveVal(spec: Record<string, unknown>, path: string, raw: unknown)
   if (path === 'dataset.stage_blend' && (!Array.isArray(ds.stages) || !ds.stages.length)) return null
   if ((path === 'memory.grad_checkpoint_skip' || path === 'memory.checkpoint_save') && !mem.gradient_checkpointing) return null
   if (path === 'samples.turbo_strength' && !samp.turbo_lora) return null
+  if (path === 'objective.haar_hf' && raw == null) return 0
   return raw
 }
 
