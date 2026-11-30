@@ -5,6 +5,10 @@ and Manager show.
 
 ## Unreleased
 
+- **Fused W8A16 int8 backward (`memory.int8_backward: "fused"`) on LoRA/LoKr bypass and `compile_blocks`.**
+  Routes `_LoRAInt8` / `_LoKrInt8` fused bypass layers through Triton's `w8a16_backward` kernel
+  instead of falling back to bf16 weight dequantization, and wraps the kernel as an opaque custom
+  op so `compile_blocks` compiles in ~32 s instead of stalling in Inductor autotune (~200 s).
 - **Compare: SparseID curve tab and labels for new objective/optimizer settings.** Adds a Face ID
   (`face_id_loss`) curve tab to the Compare chart and clean spec-diff labels/gating for SparseID,
   Prior-Latent DOP, Base-Residual Self-Focusing, and `lr_floor`.
