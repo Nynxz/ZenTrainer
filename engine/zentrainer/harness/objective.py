@@ -249,15 +249,22 @@ def _haar_hf_loss(err: torch.Tensor, weight: torch.Tensor | None) -> torch.Tenso
     if h < 2 or w < 2:
         return None
     e = err[..., :h, :w]
+    wm: torch.Tensor | None = None
+    if weight is not None:
+        w_crop = weight[..., :h, :w].to(e)
+        active = w_crop > 0
+        e = torch.where(active.reshape(w_crop.shape[0], *([1] * (e.ndim - w_crop.ndim)), *w_crop.shape[1:]), e, 0.0)
+        w00, w01 = w_crop[..., 0::2, 0::2], w_crop[..., 0::2, 1::2]
+        w10, w11 = w_crop[..., 1::2, 0::2], w_crop[..., 1::2, 1::2]
+        block_active = (w00 > 0) & (w01 > 0) & (w10 > 0) & (w11 > 0)
+        wm = 0.25 * (w00 + w01 + w10 + w11) * block_active.to(w_crop.dtype)
     e00, e01 = e[..., 0::2, 0::2], e[..., 0::2, 1::2]
     e10, e11 = e[..., 1::2, 0::2], e[..., 1::2, 1::2]
     lh = 0.5 * (e00 + e01 - e10 - e11)
     hl = 0.5 * (e00 - e01 + e10 - e11)
     hh = 0.5 * (e00 - e01 - e10 + e11)
     hf = lh.square() + hl.square() + hh.square()
-    if weight is not None:
-        wm = weight[..., :h, :w].to(hf)
-        wm = 0.25 * (wm[..., 0::2, 0::2] + wm[..., 0::2, 1::2] + wm[..., 1::2, 0::2] + wm[..., 1::2, 1::2])
+    if wm is not None:
         return _weighted_mean(hf, wm)
     return hf.reshape(hf.shape[0], -1).mean(dim=1)
 

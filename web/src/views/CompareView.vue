@@ -210,6 +210,7 @@ function effectiveVal(spec: Record<string, unknown>, path: string, raw: unknown)
   if (path === 'dataset.stage_blend' && (!Array.isArray(ds.stages) || !ds.stages.length)) return null
   if ((path === 'memory.grad_checkpoint_skip' || path === 'memory.checkpoint_save') && !mem.gradient_checkpointing) return null
   if (path === 'samples.turbo_strength' && !samp.turbo_lora) return null
+  if (path === 'objective.haar_hf' && raw == null) return 0
   return raw
 }
 

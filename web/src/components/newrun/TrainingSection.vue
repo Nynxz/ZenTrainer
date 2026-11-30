@@ -393,7 +393,7 @@ const patterns = computed({
           <ZenNumber v-model="spec.objective.shift" :min="0" :max="10" :step="0.5" :precision="1" />
         </ZenField>
         <ZenField label="Loss" stack><ZenCombo v-model="spec.objective.loss" :items="items(['mse', 'l1', 'huber', 'smooth_l1'])" :searchable="false" :sorted="false" /></ZenField>
-        <ZenField label="High-freq detail (Haar)" stack tip="Adds a 1-level 2D Haar wavelet high-frequency term on the latent error so fine detail (eyes, geometry, texture) isn't drowned out by low-frequency lighting and background. Zero extra VRAM or speed cost. 0 = off; 0.5 is a good start">
+        <ZenField label="High-freq detail (Haar)" stack tip="Adds a 1-level 2D Haar wavelet high-frequency term on the latent error so fine detail (eyes, geometry, texture) isn't drowned out by low-frequency lighting and background. No additional model forward. 0 = off; 0.5 is a good start">
           <div class="sw-row">
             <ZenSwitch :model-value="(spec.objective.haar_hf ?? 0) > 0" @update:model-value="spec.objective.haar_hf = $event ? 0.5 : 0" />
             <ZenNumber v-if="(spec.objective.haar_hf ?? 0) > 0" :model-value="spec.objective.haar_hf ?? 0.5" :min="0.05" :max="5" :step="0.1" :precision="2" @update:model-value="spec.objective.haar_hf = $event" />

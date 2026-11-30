@@ -52,6 +52,28 @@ def test_haar_hf_loss_exact_properties_and_shapes():
     mask[:, :, :4] = 1.0
     assert _haar_hf_loss(e, mask).item() == pytest.approx(0.0, abs=1e-6)
 
+    # Masked loss with odd boundary: a 2x2 block straddling masked-out (0) and unmasked (1)
+    # cells must neither leak masked-out error nor send gradient into masked-out pixels.
+    e_odd = torch.zeros(1, 4, 8, 8, requires_grad=True)
+    with torch.no_grad():
+        e_odd[..., :, :3] = torch.randn(1, 4, 8, 3)
+        e_odd[..., :, 3:] = 100.0 * torch.randn(1, 4, 8, 5)
+    mask_odd = torch.zeros(1, 8, 8)
+    mask_odd[:, :, :3] = 1.0  # col 2 and col 3 share a 2x2 block
+    hf_odd = _haar_hf_loss(e_odd, mask_odd)
+    # Compare against identical unmasked interior with zeroed masked-out region
+    e_clean = e_odd.detach().clone()
+    e_clean[..., :, 3:] = 0.0
+    torch.testing.assert_close(hf_odd, _haar_hf_loss(e_clean, mask_odd))
+    (g_odd,) = torch.autograd.grad(hf_odd.sum(), e_odd)
+    assert g_odd[..., :, 3:].abs().max().item() == 0.0
+    assert g_odd[..., :, 2].abs().max().item() == 0.0  # straddling boundary col excluded
+    assert g_odd[..., :, :2].abs().sum().item() > 0.0  # fully unmasked 2x2 blocks train normally
+
+    # Fully positive mask (all 1s) matches unmasked loss identically
+    e_full = torch.randn(2, 4, 8, 8)
+    torch.testing.assert_close(_haar_hf_loss(e_full, torch.ones(2, 8, 8)), _haar_hf_loss(e_full, None))
+
 
 def test_objective_train_loss_adds_haar_hf_while_validation_loss_stays_plain():
     obj_off = Objective(ObjectiveSpec(loss="mse", target="x0", haar_hf=0.0))
