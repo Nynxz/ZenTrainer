@@ -1018,6 +1018,7 @@ class Trainer:
     def loop(self) -> str:
         total = self.spec.optim.steps
         self._peak = 0  # the most VRAM PyTorch held during training steps (callbacks reset its own counter)
+        self._peak_has_face_id = False
         self._warm = 0
         self._times = []
         if torch.cuda.is_available():
@@ -1037,6 +1038,8 @@ class Trainer:
                         self._new_resolution(res)
                     self._res_seen = res
                 self.dataset, self.batches = ds, batches
+                self._step_had_face_id = False
+                self._in_oom_retry = True
                 try:
                     ts = time.perf_counter()
                     self._train_step()
@@ -1046,13 +1049,22 @@ class Trainer:
                     self._backoffs = 0  # the retries count in a row: a long run's sample passes don't use them up
                     self._keep_backoffs = 0
                 except torch.OutOfMemoryError as e:
+                    self._in_oom_retry = False
                     if not self._back_off(e):
                         raise
                     continue  # that step again, with fewer weights on the card
                 finally:
+                    self._in_oom_retry = False
                     self.dataset = final[1]  # validation and samples use the run's own resolution
             if torch.cuda.is_available():
-                self._peak = max(self._peak, torch.cuda.max_memory_reserved())
+                step_peak = torch.cuda.max_memory_reserved()
+                had_fid = bool(getattr(self, "_step_had_face_id", False))
+                if step_peak > self._peak:
+                    self._peak = step_peak
+                    self._peak_has_face_id = had_fid
+                elif had_fid and step_peak >= self._peak:
+                    self._peak_has_face_id = True
+                self._step_had_face_id = False
                 self._warm += 1
                 trial = getattr(self, "_trial", None)
                 if trial and self._warm >= trial["at"] + TRIAL_STEPS[1]:
@@ -1112,10 +1124,12 @@ class Trainer:
                 self._kept(0)  # more tokens a block: measured again
             self._keep_warm, self._keep_cost = 0, {}
             self.__dict__.pop("_keep_ceiling", None)
+            self._sparseid_pre_backoff = None
             self._arm_eager_keep_probe()
             # and from a new peak: the lower stage's (its kept blocks with it) left the higher one
             # no room at all (Krea 2: 24.8 GB of 25.8 at 1024, none kept)
             self._peak = 0
+            self._peak_has_face_id = False
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()  # the lower stage's cached reservations, or the peak keeps them
                 torch.cuda.reset_peak_memory_stats()
@@ -1130,6 +1144,7 @@ class Trainer:
         self._recompile_if_moved("a new resolution")
         self._resident = None
         self._warm = self._peak = 0
+        self._peak_has_face_id = False
         self._times = []  # step times are by warm step, which starts again
         torch.cuda.reset_peak_memory_stats()
 
@@ -1260,8 +1275,82 @@ class Trainer:
         logging.info("[ZenTrainer] training peaked at %.1f GB of %.1f: model on the card %.1f -> %.1f of %.1f GB",
                      self._peak / gb, (total - others) / gb, have / gb, now / gb, patcher.model_size() / gb)
         self._peak = 0  # the next pass measures with these weights in
+        self._peak_has_face_id = False
         torch.cuda.reset_peak_memory_stats()
         self._maybe_use_free_vram(spare - max(0, now - have))
+
+    def _face_id_gpu_reserve(self) -> int:
+        """Extra VRAM to keep free for GPU SparseID: full reserve before a crop has run in the
+        current peak window, and a 50% floor afterward so a small face crop on a smaller bucket
+        never lets auto un-checkpointing eat the headroom needed by a larger close-up crop."""
+        fid = getattr(self, "face_id", None)
+        reserve = fid.gpu_reserve_bytes() if fid is not None and hasattr(fid, "gpu_reserve_bytes") else 0
+        if reserve <= 0:
+            return 0
+        return reserve // 2 if getattr(self, "_peak_has_face_id", False) else reserve
+
+    def _can_free_vram_for_sparseid(self) -> bool:
+        """True when inside the loop's OOM retry handler and _back_off() can reclaim VRAM from
+        auto un-checkpointed blocks or attention-saving checkpoints (without offloading weights)."""
+        if not getattr(self, "_in_oom_retry", False):
+            return False
+        ck = getattr(self, "_ckpt", None)
+        if ck is None:
+            return False
+        if getattr(self, "_keep_auto", False) and ck.kept > 0 and getattr(self, "_keep_backoffs", 0) < TIGHTEN_RETRIES:
+            return True
+        if (getattr(ck, "saving_attention", False)
+                and getattr(ck, "set_save_attention", None) is not None
+                and getattr(self, "_backoffs", 0) < TIGHTEN_RETRIES):
+            return True
+        return False
+
+    def _snapshot_for_sparseid_backoff(self) -> None:
+        """Remember pre-backoff checkpointing savings on the first SparseID OOM so they can be
+        restored intact if GPU SparseID still fails and ends up falling back to CPU."""
+        if getattr(self, "_sparseid_pre_backoff", None) is not None:
+            return
+        ck = getattr(self, "_ckpt", None)
+        if ck is None:
+            return
+        self._sparseid_pre_backoff = (
+            int(getattr(ck, "kept", 0)),
+            getattr(self, "_keep_ceiling", None),
+            bool(getattr(ck, "saving_attention", False)),
+            bool(getattr(self, "_save_attn_off", False)),
+        )
+
+    def _restore_after_sparseid_cpu_fallback(self) -> None:
+        """Undo checkpointing backoffs that were only tried for GPU SparseID once SparseID falls
+        back to CPU, so the run doesn't lose both GPU SparseID and its checkpointing savings."""
+        snap = getattr(self, "_sparseid_pre_backoff", None)
+        self._sparseid_pre_backoff = None
+        if snap is None:
+            return
+        ck = getattr(self, "_ckpt", None)
+        if ck is None:
+            return
+        kept, ceiling, save_attn, save_attn_off = snap
+        if ceiling is None:
+            self.__dict__.pop("_keep_ceiling", None)
+        else:
+            self._keep_ceiling = ceiling
+        self._save_attn_off = save_attn_off
+        if getattr(self, "_keep_auto", False) and kept != getattr(ck, "kept", 0):
+            if getattr(self, "_compiled", 0):
+                ck.keep(kept)
+            else:
+                self._kept(kept)
+        if (save_attn != getattr(ck, "saving_attention", False)
+                and getattr(ck, "set_save_attention", None) is not None):
+            if ck.set_save_attention(save_attn) and getattr(self, "_compiled", 0):
+                torch._dynamo.reset()
+        logging.info(
+            "[ZenTrainer] SparseID fell back to CPU; restored checkpointing savings "
+            "(blocks un-checkpointed=%d, save_attention=%s)",
+            getattr(ck, "kept", 0),
+            bool(getattr(ck, "saving_attention", False)),
+        )
 
     def _maybe_use_free_vram(self, spare: int | None = None) -> None:
         """Once _tighten() has loaded 100% of weights onto the GPU, use remaining free VRAM for
@@ -1276,9 +1365,10 @@ class Trainer:
             return
         spec = getattr(self, "spec", None)
         want_attn = spec is not None and spec.memory.checkpoint_save == "attention"
+        eff_spare = None if spare is None else spare - self._face_id_gpu_reserve()
         if (want_attn and not getattr(ck, "saving_attention", False)
                 and not getattr(self, "_save_attn_off", False)
-                and (spare is None or spare >= 1024 ** 3)
+                and (eff_spare is None or eff_spare >= 1024 ** 3)
                 and getattr(ck, "set_save_attention", None) is not None):
             if ck.set_save_attention(True):
                 if getattr(self, "_compiled", 0):
@@ -1295,6 +1385,7 @@ class Trainer:
 
     def _disable_free_vram(self) -> None:
         """Undo dynamic free-VRAM checkpointing before weights move back off the GPU."""
+        self._sparseid_pre_backoff = None
         ck = getattr(self, "_ckpt", None)
         if getattr(self, "_keep_settle", 0):
             self._finish_eager_settle()
@@ -1445,8 +1536,10 @@ class Trainer:
             cost = raw_cost * scale * KEEP_SAFETY
             torch.cuda.empty_cache()
             total, others = self._card()
-            # already-kept blocks grow with the largest bucket too, not just newly added ones
-            spare = total - others - self._peak - TIGHTEN_MARGIN - ck.kept * raw_cost * (scale - 1.0) * KEEP_SAFETY
+            # already-kept blocks grow with the largest bucket too, not just newly added ones;
+            # keep room for GPU SparseID whenever this peak window hasn't included a SparseID crop.
+            spare = (total - others - self._peak - TIGHTEN_MARGIN - self._face_id_gpu_reserve()
+                     - ck.kept * raw_cost * (scale - 1.0) * KEEP_SAFETY)
             ceiling = getattr(self, "_keep_ceiling", len(ck.all))
             # During the pre-compile eager settle, jump straight to `want` instead of doubling
             # 1->2->4->8->16->32 across 6 recompile waves.
@@ -1472,6 +1565,7 @@ class Trainer:
                 else:
                     self._finish_eager_settle()
         self._peak = 0
+        self._peak_has_face_id = False
         torch.cuda.reset_peak_memory_stats()
 
     def _back_off_kept(self) -> bool:
@@ -1510,6 +1604,11 @@ class Trainer:
         from .memory.offload import clear_recompute_weights
 
         clear_recompute_weights()
+        from_sparseid = bool(getattr(self, "_oom_from_sparseid", False))
+        self._oom_from_sparseid = False
+        if not from_sparseid:
+            # An unrelated DiT OOM requires these lower settings — never roll them back if SparseID later uses CPU.
+            self._sparseid_pre_backoff = None
         if getattr(self, "_keep_backoffs", 0) < TIGHTEN_RETRIES and self._back_off_kept():
             import comfy.model_management as mm
 
@@ -1519,6 +1618,7 @@ class Trainer:
             self._keep_backoffs = getattr(self, "_keep_backoffs", 0) + 1
             mm.soft_empty_cache()
             self._peak = 0
+            self._peak_has_face_id = False
             torch.cuda.reset_peak_memory_stats()
             return True
         if getattr(self, "_backoffs", 0) >= TIGHTEN_RETRIES:
@@ -1537,6 +1637,7 @@ class Trainer:
                 torch._dynamo.reset()
             mm.soft_empty_cache()
             self._peak = 0
+            self._peak_has_face_id = False
             torch.cuda.reset_peak_memory_stats()
             logging.warning("[ZenTrainer] out of VRAM: checkpoints keeping nothing instead of attention, retrying the step")
             return True
@@ -1561,6 +1662,7 @@ class Trainer:
         self._recompile_if_moved("out of VRAM: fewer weights on the card")
         mm.soft_empty_cache()
         self._peak = 0
+        self._peak_has_face_id = False
         torch.cuda.reset_peak_memory_stats()
         logging.warning("[ZenTrainer] out of VRAM: model on the card %.1f -> %.1f GB, retrying the step",
                         have / 1024 ** 3, patcher.loaded_size() / 1024 ** 3)

@@ -131,15 +131,20 @@ def _effective_noise(ms, sigma: torch.Tensor) -> list[float]:
     return s.tolist()
 
 
+_kitchen_active = False
+
+
 @contextlib.contextmanager
 def _differentiable_kitchen(enabled: bool):
     """Route inference-only comfy_kitchen VAE ops (group_norm_*, fp16_conv*) to comfy_kitchen's
     own pure-PyTorch eager implementations and disable ComfyUI's in-place fused Flux2 VAE buffer
     reuse (`fused_norm_served`, ComfyUI #17196) during CUDA SparseID decode so autograd backward
     works across ComfyUI / comfy_kitchen versions without altering inference fast paths."""
-    if not enabled:
+    global _kitchen_active
+    if not enabled or _kitchen_active:
         yield
         return
+    _kitchen_active = True
     saved_fused = None
     saved = {}
     ck = None
@@ -198,6 +203,7 @@ def _differentiable_kitchen(enabled: bool):
                 setattr(ck, k, v)
         if saved_fused is not None:
             saved_fused[0].fused_norm_served = saved_fused[1]
+        _kitchen_active = False
 
 
 def _detect_on_image(path: Path, det, det_kind: str) -> tuple[tuple[int, int], np.ndarray, np.ndarray, np.ndarray] | None:
@@ -244,6 +250,44 @@ def _mask_keeps_face(box: np.ndarray, orig_size: tuple[int, int], mask: np.ndarr
     return float(mask[y0:y1, x0:x1].mean()) >= df.MASKED_OUT
 
 
+_CKPT_DECODER_BLOCKS = ("ResnetBlock", "ResidualBlock", "AttnBlock", "AttentionBlock", "Upsample")
+
+
+@contextlib.contextmanager
+def _checkpointed_decoder(decoder: torch.nn.Module, enabled: bool):
+    """Temporarily gradient-checkpoint VAE decoder blocks on CUDA to cut SparseID crop
+    backward VRAM by ~2.4x (e.g. 6.7 GB -> 2.7 GB on a 768px Flux2 crop) while always
+    restoring every module's original forward in `finally`."""
+    if not enabled:
+        yield
+        return
+    from torch.utils.checkpoint import checkpoint
+
+    root = getattr(decoder, "decoder", decoder)
+    patched: list[tuple[torch.nn.Module, object]] = []
+    try:
+        for m in root.modules():
+            if any(tag in type(m).__name__ for tag in _CKPT_DECODER_BLOCKS):
+                orig = m.forward
+
+                def _make(fn):
+                    def _fwd(*args, **kwargs):
+                        if (torch.is_grad_enabled()
+                                and any(isinstance(a, torch.Tensor) and a.requires_grad for a in args)
+                                and all(a is None or isinstance(a, (torch.Tensor, int, float, bool)) for a in args)
+                                and not any(isinstance(v, list) for v in kwargs.values())):
+                            return checkpoint(lambda *a: fn(*a, **kwargs), *args, use_reentrant=False)
+                        return fn(*args, **kwargs)
+                    return _fwd
+
+                m.forward = _make(orig)
+                patched.append((m, orig))
+        yield
+    finally:
+        for m, orig in patched:
+            m.forward = orig
+
+
 class FaceIdentity:
     """Differentiable face identity auxiliary loss attached to a Trainer."""
 
@@ -281,6 +325,9 @@ class FaceIdentity:
         self.decode_dtype = torch.bfloat16 if (want_bf16 and _cpu_bf16_fast()) else torch.float32
         self._logged_first_crop = False
         self._cl_ready = False
+        self._gpu_reserve: int | None = None
+        self._gpu_oom_area: int | None = None
+        self._gpu_oom_streak: int = 0
 
         self.face_model = df.model()
         _, _, rec_file, depth, det_kind = af.MODELS[self.face_model]
@@ -454,7 +501,8 @@ class FaceIdentity:
                 self._cl_ready = True
             z = z.contiguous(memory_format=torch.channels_last)
         ctx = torch.autocast(dev.type, dtype=torch.bfloat16) if dt == torch.bfloat16 else contextlib.nullcontext()
-        with ctx, _differentiable_kitchen(dev.type == "cuda" and torch.is_grad_enabled()):
+        use_cuda_grad = dev.type == "cuda" and torch.is_grad_enabled()
+        with ctx, _differentiable_kitchen(use_cuda_grad), _checkpointed_decoder(self.decoder, use_cuda_grad):
             rgb = self.decoder.decode(z)
         if rgb.ndim == 5:
             rgb = rgb[:, :, 0]
@@ -507,7 +555,7 @@ class FaceIdentity:
             dev = torch.device("cuda")
             try:
                 probe_gpu = torch.zeros(shape, dtype=torch.float32, device=dev, requires_grad=True)
-                with torch.enable_grad():
+                with torch.enable_grad(), _differentiable_kitchen(True):
                     rgb = self._decode_rgb(probe_gpu, dev)
                     if not rgb.requires_grad:
                         raise RuntimeError("VAE decoder output is detached on CUDA")
@@ -523,6 +571,22 @@ class FaceIdentity:
         else:
             self.restore_vae()
 
+    def gpu_reserve_bytes(self) -> int:
+        """Estimated extra CUDA VRAM needed for a GPU SparseID crop decode+backward while DiT
+        forward activations are live, so auto un-checkpointing leaves room for it."""
+        if self.device_pref != "gpu":
+            return 0
+        if self._gpu_reserve is None:
+            # _decode_rgb casts floating-point decoder params to gpu_decode_dtype on CUDA (e.g. fp16 -> fp32)
+            dec_el = torch.empty((), dtype=getattr(self, "gpu_decode_dtype", self.decode_dtype)).element_size()
+            weights = sum(
+                p.numel() * (dec_el if p.is_floating_point() else p.element_size())
+                for p in self.decoder.parameters()
+            )
+            weights += sum(p.numel() * p.element_size() for p in self.rec.parameters())
+            self._gpu_reserve = int(weights + 1280 * 1024 * 1024)
+        return self._gpu_reserve
+
     def _plan(self, path: Path, ft: FaceTarget, latent_hw: tuple[int, int]):
         key = (path, latent_hw)
         if key not in self._crop_cache:
@@ -537,13 +601,14 @@ class FaceIdentity:
         backward are covered by the GPU OOM fallback and the decoder/ArcFace can offload back to
         CPU before the DiT backward pass runs. Returns `(grad_crop, opt_val, raw_dist)`."""
         z_leaf = z_crop.detach().requires_grad_(True)
-        opt_loss, raw_dist = self._eval_crop(z_leaf, grid, target, device)
-        # Transfer both scalars in one sync to check finiteness and read the logged metric.
-        vals = torch.stack((opt_loss.detach().float(), raw_dist.detach().float())).cpu().tolist()
-        opt_val, raw_val = float(vals[0]), float(vals[1])
-        if not (math.isfinite(opt_val) and math.isfinite(raw_val)):
-            return None, None, None
-        (grad_crop,) = torch.autograd.grad(opt_loss, z_leaf)
+        with _differentiable_kitchen(device.type == "cuda"):
+            opt_loss, raw_dist = self._eval_crop(z_leaf, grid, target, device)
+            # Transfer both scalars in one sync to check finiteness and read the logged metric.
+            vals = torch.stack((opt_loss.detach().float(), raw_dist.detach().float())).cpu().tolist()
+            opt_val, raw_val = float(vals[0]), float(vals[1])
+            if not (math.isfinite(opt_val) and math.isfinite(raw_val)):
+                return None, None, None
+            (grad_crop,) = torch.autograd.grad(opt_loss, z_leaf)
         return grad_crop.detach(), opt_val, raw_val
 
     def loss(self, tr, pred: torch.Tensor, sigma: torch.Tensor,
@@ -584,16 +649,49 @@ class FaceIdentity:
         j, ft, (left, top, right, bottom, grid) = picked
         raw = tr.models.patcher.model.process_latent_out(pred[j : j + 1])
         z_crop = raw[..., top:bottom, left:right]
-        dev = pred.device if (self.device_pref == "gpu" and pred.is_cuda) else torch.device("cpu")
+        crop_area = int(z_crop.shape[-2]) * int(z_crop.shape[-1])
+        oom_area = getattr(self, "_gpu_oom_area", None)
+        too_big_for_gpu = oom_area is not None and crop_area >= oom_area
+        dev = pred.device if (self.device_pref == "gpu" and pred.is_cuda and not too_big_for_gpu) else torch.device("cpu")
         t0 = time.perf_counter() if not getattr(self, "_logged_first_crop", True) else 0.0
         if dev.type == "cuda":
             try:
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
+                self._gpu_oom_streak = 0
+                tr._step_had_face_id = True
+                tr._sparseid_pre_backoff = None
             except torch.OutOfMemoryError:
-                logging.warning("[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM; falling back to CPU")
                 self._move_to_cpu()
                 torch.cuda.empty_cache()
-                self.device_pref = "cpu"
+                can_free = getattr(tr, "_can_free_vram_for_sparseid", None)
+                if callable(can_free) and can_free():
+                    snap_fn = getattr(tr, "_snapshot_for_sparseid_backoff", None)
+                    if callable(snap_fn):
+                        snap_fn()
+                    tr._oom_from_sparseid = True
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop ran out of VRAM; backing off checkpointing to keep SparseID on GPU"
+                    )
+                    raise
+                restore_fn = getattr(tr, "_restore_after_sparseid_cpu_fallback", None)
+                if callable(restore_fn):
+                    restore_fn()
+                streak = getattr(self, "_gpu_oom_streak", 0) + 1
+                self._gpu_oom_streak = streak
+                self._gpu_oom_area = crop_area if oom_area is None else min(oom_area, crop_area)
+                if streak >= 3:
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop decode/backward ran out of VRAM %d times in a row; falling back to CPU",
+                        streak,
+                    )
+                    self.device_pref = "cpu"
+                else:
+                    logging.warning(
+                        "[ZenTrainer] SparseID GPU crop (%dx%d latent) ran out of VRAM; running this crop on CPU "
+                        "(smaller crops stay on GPU)",
+                        int(z_crop.shape[-2]),
+                        int(z_crop.shape[-1]),
+                    )
                 dev = torch.device("cpu")
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
             finally:
