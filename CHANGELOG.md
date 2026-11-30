@@ -5,9 +5,10 @@ and Manager show.
 
 ## Unreleased
 
-- **Loss chart: non-overlapping resolution stage markers.** Moves resolution-stage labels (`→ 1024`)
-  into a dedicated top lane above the plot with a subtle shaded blend band and collision clamping so
-  they never overlap x-axis step counts, adjacent stages, or the right-hand LR axis.
+- **Loss chart: non-overlapping resolution stage markers.** Places resolution-stage labels (`→ 1024`)
+  in a slim row between the plot and x-axis step counts with collision clamping so they never
+  overlap ticks or adjacent stages; clicking a label toggles a gradient highlight that ramps in
+  across the blend window and continues through that resolution.
 - **High-frequency detail loss (`objective.haar_hf`).** Adds an optional 1-level 2D Haar wavelet
   high-frequency term (`LH² + HL² + HH²`) on the latent error to sharpen fine facial geometry and
   texture with no additional model forward (validation loss stays plain for direct comparison).
