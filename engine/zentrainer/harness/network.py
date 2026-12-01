@@ -336,6 +336,30 @@ def _fits(model, key: str, out_in: tuple[int, int]) -> bool:
     return len(shape) >= 2 and shape[0] == out_in[0] and int(torch.tensor(shape[1:]).prod()) == out_in[1]
 
 
+def _create_lokr(weight: torch.Tensor, rank: int, alpha: float, factor: int):
+    """Create a ComfyUI LokrDiff: full-matrix at `rank` when factor=0, or decomposed W2 = (w2_a @ w2_b) * (alpha/rank)
+    at Kronecker `factor` when factor>0 (falling back to full W2 for convs or when rank >= min(out_k, in_n))."""
+    from comfy.weight_adapter.base import factorization
+    from comfy.weight_adapter.lokr import LoKrAdapter, LokrDiff
+
+    if factor <= 0:
+        return LoKrAdapter.create_train(weight, rank=rank, alpha=alpha)
+    if weight.ndim != 2:
+        return LoKrAdapter.create_train(weight, rank=factor, alpha=alpha)
+    out_l, out_k = factorization(weight.shape[0], factor)
+    in_m, in_n = factorization(weight.shape[1], factor)
+    if rank >= min(out_k, in_n):
+        return LoKrAdapter.create_train(weight, rank=factor, alpha=alpha)
+    # Match LyCORIS init: w1 and w2_b Kaiming-uniform, w2_a zeros -> delta=0 at step 0,
+    # non-zero grad on w2_a at step 1, and all three matrices train from step 2 onward.
+    w1 = torch.empty(out_l, in_m, device=weight.device, dtype=torch.float32)
+    w2_a = torch.zeros(out_k, rank, device=weight.device, dtype=torch.float32)
+    w2_b = torch.empty(rank, in_n, device=weight.device, dtype=torch.float32)
+    torch.nn.init.kaiming_uniform_(w1, a=5**0.5)
+    torch.nn.init.kaiming_uniform_(w2_b, a=5**0.5)
+    return LokrDiff((w1, None, alpha, None, None, w2_a, w2_b, None, None))
+
+
 class Network:
     def __init__(self, patcher, spec: NetworkSpec, device: torch.device, *, bypass: bool = False,
                  init_weights: dict | None = None, assist: dict | None = None,
@@ -378,7 +402,10 @@ class Network:
                         adapter = loaded.to_train()
                         break
                 if adapter is None:
-                    adapter = adapter_maps[spec.algorithm].create_train(m.weight, rank=spec.rank, alpha=alpha)
+                    if spec.algorithm == "LoKr" and spec.lokr_factor > 0:
+                        adapter = _create_lokr(m.weight, spec.rank, alpha, spec.lokr_factor)
+                    else:
+                        adapter = adapter_maps[spec.algorithm].create_train(m.weight, rank=spec.rank, alpha=alpha)
                 adapter = adapter.to(device=device, dtype=self.dtype).train().requires_grad_(True)
                 # alpha is the LoRA's fixed scale, a Parameter only so it saves: requires_grad_(True)
                 # above made it trainable, and the optimizer drifted it (16 -> 15.99..16.03)

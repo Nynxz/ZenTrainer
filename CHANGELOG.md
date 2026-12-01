@@ -5,6 +5,12 @@ and Manager show.
 
 ## Unreleased
 
+- **Decomposed LoKr (`network.lokr_factor`).** Adds an optional Kronecker factor for LoKr runs (e.g.
+  `lokr_factor: 8` with `rank: 16`, `alpha: 16`) that splits each linear layer by the factor and
+  decomposes `W2` into low-rank `lokr_w2_a @ lokr_w2_b`, cutting checkpoint sizes by ~10–16× while
+  staying 100% compatible with stock ComfyUI's `LoraLoader` and ZenTrainer's fused int8 backward
+  (`_LoKrInt8`). Default `0` keeps full-matrix LoKr for existing runs.
+
 - **High-frequency detail loss (`objective.haar_hf`).** Adds an optional 1-level 2D Haar wavelet
   high-frequency term (`LH² + HL² + HH²`) on the latent error to sharpen fine facial geometry and
   texture with no additional model forward (validation loss stays plain for direct comparison).

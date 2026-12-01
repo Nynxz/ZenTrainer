@@ -57,7 +57,7 @@ const setup = computed((): { k: string; v: string; title?: string; lead?: string
         ADAPTIVE.has(opt.optimizer) ? '' : opt.lr_scheduler,
       ].filter(Boolean).join(' · '),
     },
-    { k: 'Network', v: `${sp.network.algorithm} r${sp.network.rank} · ${Array.isArray(sp.network.targets) ? `${sp.network.targets.length} layer types` : sp.network.targets.replace('_', ' + ')}${sp.dataset.masked_loss ? ' · masked' : ''}` },
+    { k: 'Network', v: `${sp.network.algorithm} r${sp.network.rank}${sp.network.algorithm === 'LoKr' && (sp.network.lokr_factor ?? 0) > 0 ? ` · factor ${sp.network.lokr_factor}` : ''} · ${Array.isArray(sp.network.targets) ? `${sp.network.targets.length} layer types` : sp.network.targets.replace('_', ' + ')}${sp.dataset.masked_loss ? ' · masked' : ''}` },
     ...(sp.network.base_lora
       ? [{
           k: 'Base LoRA',

@@ -138,7 +138,7 @@ async function start(position: 'next' | 'end' = 'next') {
   <template v-else><dt>Trigger</dt><dd>{{ spec.dataset.trigger || '–' }}</dd></template>
   <dt>Steps</dt><dd class="mono">{{ spec.optim.steps }}<span v-if="epochs != null" class="muted"> · {{ epochs.toFixed(1) }} ep</span></dd>
   <dt>Optimizer</dt><dd>{{ opt?.label ?? spec.optim.optimizer }} <span class="mono muted">{{ spec.optim.learning_rate }}</span></dd>
-  <dt>Network</dt><dd class="mono">{{ spec.network.algorithm }} r{{ spec.network.rank }}</dd>
+  <dt>Network</dt><dd class="mono">{{ spec.network.algorithm }} r{{ spec.network.rank }}{{ spec.network.algorithm === 'LoKr' && (spec.network.lokr_factor ?? 0) > 0 ? ` · factor ${spec.network.lokr_factor}` : '' }}</dd>
   <dt>Resolution</dt><dd class="mono">{{ stage0 ? `${spec.dataset.stages!.map((st) => st.resolution).join(' → ')} → ${spec.dataset.resolution}` : spec.dataset.resolution }}</dd>
   <dt>Samples</dt><dd>{{ spec.samples.prompts.length }} prompt{{ spec.samples.prompts.length === 1 ? '' : 's' }}{{ spec.samples.every ? ` / ${spec.samples.every} steps` : '' }}</dd>
 </dl>

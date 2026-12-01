@@ -138,6 +138,10 @@ class NetworkSpec:
     algorithm: str = setting("LoRA", "The adapter (ComfyUI's weight adapters).", choices=("LoRA", "LoHa", "LoKr", "OFT"))
     rank: int = setting(16, "The adapter's rank.", ge=1)
     alpha: float | None = setting(None, "The adapter's alpha. null = the rank (a scale of 1).", gt=0)
+    lokr_factor: int = setting(0, "LoKr: Kronecker factor (e.g. 8 splits a 4096-wide layer into 8x512). "
+                                  "0 = full-matrix LoKr using `rank` as the factor; > 0 = decomposed LoKr where W2 "
+                                  "is low-rank at `rank` and `alpha` (like LyCORIS/Kohya, ~10-16x smaller files).",
+                               ge=0)
     lora_dtype: str = setting("fp32", "What the adapter trains in. fp32: AdamW's steps on a LoRA are smaller than bf16 "
                                       "can represent at the weights' size, so most would round away. bf16 only with an "
                                       "optimizer that rounds stochastically (Automagic).", choices=DTYPES)
