@@ -257,7 +257,9 @@ const allSetupRows = computed(() => {
   const sb = b.value.spec as unknown as Record<string, unknown>
   const fa = flattenSpec(sa)
   const fb = flattenSpec(sb)
-  const paths = [...new Set([...fa.keys(), ...fb.keys()])]
+  const pathSet = new Set([...fa.keys(), ...fb.keys()])
+  if (fa.get('network.algorithm') === 'LoKr' || fb.get('network.algorithm') === 'LoKr') pathSet.add('network.lokr_factor')
+  const paths = [...pathSet]
   paths.sort((p, q) => {
     const ip = PRIORITY.indexOf(p)
     const iq = PRIORITY.indexOf(q)

@@ -87,6 +87,19 @@ const algorithms = computed(() => {
   const ready = ['LoRA', 'LoKr']
   return ready.includes(spec.network.algorithm) ? ready : [...ready, spec.network.algorithm]
 })
+let lokrFactorTouched = false
+function pickAlgorithm(a: string) {
+  if (resuming.value || spec.network.algorithm === a) return
+  spec.network.algorithm = a
+  if (a === 'LoKr' && !lokrFactorTouched && !(spec.network.lokr_factor ?? 0)) {
+    spec.network.lokr_factor = 8
+    lokrFactorTouched = true
+  }
+}
+function setLokrFactor(v: number) {
+  lokrFactorTouched = true
+  spec.network.lokr_factor = v
+}
 // ---- where checkpoints go: one of ComfyUI's loras folders ---------------------------------
 const loraDir = computed({
   get: () => spec.output.lora_dir ?? loraPlaces.value.find((p) => p.default)?.path ?? '',
@@ -234,12 +247,12 @@ const patterns = computed({
     <ZenField label="Adapter" stack :tip="resuming ? 'Kept from the run it resumes: its saved state is this adapter at this shape' : spec.network.algorithm === 'LoKr' ? 'LoKr (Kronecker): Factor (e.g. 8) splits each layer and decomposes W2 at Rank/Alpha for ~10–16× smaller files (like LyCORIS). Factor 0 = full-matrix LoKr using Rank as the factor' : 'LoRA, or LoKr (smaller files, often as good). Rank: 8–16 for a character, 16–32 for a style'">
       <div class="adapter-row" :class="{ locked: resuming }">
         <div class="view-switch text" role="radiogroup" aria-label="Adapter">
-          <button v-for="a in algorithms" :key="a" role="radio" :aria-checked="spec.network.algorithm === a" :class="{ on: spec.network.algorithm === a }" @click="resuming || ((spec.network.algorithm = a), a === 'LoKr' && !(spec.network.lokr_factor ?? 0) && (spec.network.lokr_factor = 8))">{{ a }}</button>
+          <button v-for="a in algorithms" :key="a" role="radio" :aria-checked="spec.network.algorithm === a" :class="{ on: spec.network.algorithm === a }" @click="pickAlgorithm(a)">{{ a }}</button>
         </div>
         <label class="rank"><span class="muted small">Rank</span><ZenNumber v-model="spec.network.rank" :min="1" :max="256" :step="1" :precision="0" :disabled="resuming" /></label>
         <label v-if="spec.network.algorithm === 'LoKr'" class="rank" title="Kronecker factor (8 splits 4096 into 8×512 with low-rank W2 at Rank/Alpha; 0 = full-matrix using Rank as factor)">
           <span class="muted small">Factor</span>
-          <ZenNumber :model-value="spec.network.lokr_factor ?? 0" :min="0" :max="64" :step="1" :precision="0" :disabled="resuming" @update:model-value="spec.network.lokr_factor = $event" />
+          <ZenNumber :model-value="spec.network.lokr_factor ?? 0" :min="0" :max="64" :step="1" :precision="0" :disabled="resuming" @update:model-value="setLokrFactor($event)" />
         </label>
       </div>
     </ZenField>
