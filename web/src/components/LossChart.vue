@@ -13,7 +13,7 @@
 import { maxOf, minOf } from '@/lib/extent'
 import { SHARE_TIP } from '@/lib/likeness'
 import { resumed } from '@/lib/resumed'
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onUnmounted, ref, useId, watch } from 'vue'
 import type { MetricRow, ValidationRow } from '@/api/engine'
 
 const props = withDefaults(
@@ -266,18 +266,40 @@ const fmtSpeed = (v: number) => (v >= 1 ? `${v.toFixed(2)} it/s` : `${(1 / v).to
 const stageMarks = computed(() =>
   props.stages.filter((st) => mode.value === 'step' || st.start <= (points.value.at(-1)?.step ?? 0)),
 )
-// place stage badges in the top lane above the plot with a two-pass clamp so close stages or
+// track rendered plot width in CSS pixels so fixed-size stage labels convert accurately into
+// SVG viewBox units at any viewport width (including narrow/phone screens)
+const plotEl = ref<HTMLElement | null>(null)
+const plotPx = ref(W)
+let plotRo: ResizeObserver | null = null
+watch(plotEl, (el) => {
+  plotRo?.disconnect()
+  plotRo = null
+  if (!el) return
+  const sync = () => {
+    const w = el.getBoundingClientRect().width
+    if (w > 0) plotPx.value = w
+  }
+  sync()
+  if (typeof ResizeObserver !== 'undefined') {
+    plotRo = new ResizeObserver(sync)
+    plotRo.observe(el)
+  }
+})
+onUnmounted(() => plotRo?.disconnect())
+
+// place stage labels in the slim row below the plot with a two-pass clamp so close stages or
 // right-edge transitions never overlap each other, the LR axis, or the x-axis step ticks
 const stageLayout = computed(() => {
   const minX = pad.value.l
   const maxX = W - pad.value.r
-  const gap = 6
+  const scale = W / Math.max(plotPx.value, 200)
+  const gap = 6 * scale
   const items = stageMarks.value.map((st, idx) => {
     const x1 = Math.max(minX, Math.min(maxX, x(st.start)))
     const x2 = Math.max(x1, Math.min(maxX, x(st.end)))
     const next = stageMarks.value[idx + 1]
     const xEnd = next ? Math.max(x2, Math.min(maxX, x(next.start))) : maxX
-    const w = Math.max(36, st.label.length * 6.2 + 4)
+    const w = Math.max(36, st.label.length * 6.2 + 4) * scale
     return { ...st, x1, x2, xEnd, w, lx: Math.max(minX, Math.min(maxX - w, x1)), right: false }
   })
   for (let i = 1; i < items.length; i++) {
@@ -295,7 +317,7 @@ const stageLayout = computed(() => {
     }
     // Pin a single near-right-edge label by its right edge so narrow/phone screens never push it
     // past the plot boundary or into the right-hand LR axis header.
-    if (items.length === 1 && last.x1 > maxX - 96) last.right = true
+    if (items.length === 1 && last.x1 > maxX - Math.max(96, last.w + 24 * scale)) last.right = true
   }
   return items
 })
@@ -337,7 +359,7 @@ const fmt = (v: number) => (v === 0 || Math.abs(v) >= 0.01 ? v.toFixed(4) : v.to
       </span>
     </figcaption>
     <div v-if="!points.length" class="empty muted" :style="{ height: `${height}px` }">Waiting for the first step…</div>
-    <div v-else class="plot" :style="{ height: `${height}px` }">
+    <div v-else ref="plotEl" class="plot" :style="{ height: `${height}px` }">
       <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" @pointermove="onMove" @pointerleave="hover = null">
         <defs v-if="stageLayout.length">
           <linearGradient
