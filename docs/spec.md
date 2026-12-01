@@ -101,6 +101,7 @@ The adapter that trains: its kind, size, and which layers get one.
 | `network.algorithm` | `"LoRA"` | `"LoRA"` or `"LoHa"` or `"LoKr"` or `"OFT"` | The adapter (ComfyUI's weight adapters). |
 | `network.rank` | `16` | whole number, >= 1 | The adapter's rank. |
 | `network.alpha` | `null` | number or null, > 0 | The adapter's alpha. null = the rank (a scale of 1). |
+| `network.lokr_factor` | `0` | whole number, >= 0 | LoKr: Kronecker factor (e.g. 8 splits a 4096-wide layer into 8x512). 0 = full-matrix LoKr using `rank` as the factor; > 0 = decomposed LoKr where W2 is low-rank at `rank` and `alpha` (like LyCORIS/Kohya, ~10-16x smaller files). |
 | `network.lora_dtype` | `"fp32"` | `"bf16"` or `"fp16"` or `"fp32"` | What the adapter trains in. fp32: AdamW's steps on a LoRA are smaller than bf16 can represent at the weights' size, so most would round away. bf16 only with an optimizer that rounds stochastically (Automagic). |
 | `network.targets` | `"attn_mlp"` | text or list of text | Which layers get adapters: "attn" (attention projections), "mlp" (feed-forward), "attn_mlp" (both), "all" (every adaptable layer, like ComfyUI's native trainer), or a list of regexes over module names. |
 | `network.train_bias_norm` | `false` | true/false | Also train small additive deltas on layer biases (.diff_b) and 1D normalization weights like LayerNorm/RMSNorm (.diff). Leave off for most runs (especially characters); can help strong global style, colour or contrast shifts. 1D norms span the whole model even when network.blocks is set. |

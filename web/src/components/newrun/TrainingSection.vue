@@ -230,13 +230,17 @@ const patterns = computed({
         <span class="sw-state">{{ spec.optim.adapter_geo ? 'On' : 'Off' }}</span>
       </div>
     </ZenField>
-    <!-- what trains and its size together: the rank means a different thing for each -->
-    <ZenField label="Adapter" stack :tip="resuming ? 'Kept from the run it resumes: its saved state is this adapter at this rank' : 'LoRA, or LoKr (smaller files, often as good). Rank: 8–16 for a character, 16–32 for a style as a LoRA; 4–8 as a LoKr'">
+    <!-- what trains and its size together: LoKr splits layers by Factor (0 = full-matrix using Rank as factor) -->
+    <ZenField label="Adapter" stack :tip="resuming ? 'Kept from the run it resumes: its saved state is this adapter at this shape' : spec.network.algorithm === 'LoKr' ? 'LoKr (Kronecker): Factor (e.g. 8) splits each layer and decomposes W2 at Rank/Alpha for ~10–16× smaller files (like LyCORIS). Factor 0 = full-matrix LoKr using Rank as the factor' : 'LoRA, or LoKr (smaller files, often as good). Rank: 8–16 for a character, 16–32 for a style'">
       <div class="adapter-row" :class="{ locked: resuming }">
         <div class="view-switch text" role="radiogroup" aria-label="Adapter">
-          <button v-for="a in algorithms" :key="a" role="radio" :aria-checked="spec.network.algorithm === a" :class="{ on: spec.network.algorithm === a }" @click="resuming || (spec.network.algorithm = a)">{{ a }}</button>
+          <button v-for="a in algorithms" :key="a" role="radio" :aria-checked="spec.network.algorithm === a" :class="{ on: spec.network.algorithm === a }" @click="resuming || ((spec.network.algorithm = a), a === 'LoKr' && !(spec.network.lokr_factor ?? 0) && (spec.network.lokr_factor = 8))">{{ a }}</button>
         </div>
         <label class="rank"><span class="muted small">Rank</span><ZenNumber v-model="spec.network.rank" :min="1" :max="256" :step="1" :precision="0" :disabled="resuming" /></label>
+        <label v-if="spec.network.algorithm === 'LoKr'" class="rank" title="Kronecker factor (8 splits 4096 into 8×512 with low-rank W2 at Rank/Alpha; 0 = full-matrix using Rank as factor)">
+          <span class="muted small">Factor</span>
+          <ZenNumber :model-value="spec.network.lokr_factor ?? 0" :min="0" :max="64" :step="1" :precision="0" :disabled="resuming" @update:model-value="spec.network.lokr_factor = $event" />
+        </label>
       </div>
     </ZenField>
     <ZenField label="Schedule" stack>
@@ -536,14 +540,15 @@ const patterns = computed({
   opacity: 0.5;
 }
 
-/* the adapter and its rank on one line */
+/* the adapter and its rank/factor on one line (wrapping cleanly on phones) */
 .adapter-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .adapter-row .rank {
-  flex: 1;
+  flex: 1 1 92px;
   min-width: 0;
   display: flex;
   align-items: center;

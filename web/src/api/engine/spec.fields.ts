@@ -53,6 +53,7 @@ export interface SpecFields {
     algorithm: string
     rank: number
     alpha: number | null
+    lokr_factor: number
     lora_dtype: string
     targets: string | string[]
     train_bias_norm: boolean
