@@ -68,6 +68,8 @@ export interface TrainSpec {
     algorithm: string
     rank: number
     alpha: number | null
+    /** LoKr: Kronecker factor (0 = full-matrix using rank as factor; >0 = decomposed W2 at rank/alpha) */
+    lokr_factor?: number
     lora_dtype: string
     targets: 'attn' | 'mlp' | 'attn_mlp' | 'all' | string[]
     train_bias_norm: boolean
@@ -289,6 +291,7 @@ export function defaultSpec(): TrainSpec {
       algorithm: 'LoRA',
       rank: 16,
       alpha: null,
+      lokr_factor: 0,
       lora_dtype: 'fp32',
       targets: 'attn_mlp',
       train_bias_norm: false,

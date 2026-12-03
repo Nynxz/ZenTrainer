@@ -138,6 +138,10 @@ class NetworkSpec:
     algorithm: str = setting("LoRA", "The adapter (ComfyUI's weight adapters).", choices=("LoRA", "LoHa", "LoKr", "OFT"))
     rank: int = setting(16, "The adapter's rank.", ge=1)
     alpha: float | None = setting(None, "The adapter's alpha. null = the rank (a scale of 1).", gt=0)
+    lokr_factor: int = setting(0, "LoKr: Kronecker factor (e.g. 8 splits a 4096-wide layer into 8x512). "
+                                  "0 = full-matrix LoKr using `rank` as the factor; > 0 = decomposed LoKr where W2 "
+                                  "is low-rank at `rank` and `alpha` (like LyCORIS/Kohya, ~10-16x smaller files).",
+                               ge=0)
     lora_dtype: str = setting("fp32", "What the adapter trains in. fp32: AdamW's steps on a LoRA are smaller than bf16 "
                                       "can represent at the weights' size, so most would round away. bf16 only with an "
                                       "optimizer that rounds stochastically (Automagic).", choices=DTYPES)
@@ -263,8 +267,10 @@ class ObjectiveSpec:
                                          "0 = from step 1.", ge=0, lt=1)
     face_id_device: str = setting("cpu", 'SparseID (objective.face_id): where to decode the cropped face patch and run '
                                          'ArcFace. "cpu" (default) adds zero GPU VRAM; "gpu" runs ~6-12x faster '
-                                         '(big speedup on 16x/32-channel VAEs) using ~1-1.5 GB transient VRAM and '
-                                         'falls back to CPU if VRAM is tight.', choices=("cpu", "gpu"))
+                                         '(big speedup on 16x/32-channel VAEs), keeps the decoder and recognizer '
+                                         'resident (~0.4 GB held for a 16x Flux.2 VAE) between crops, still needs '
+                                         '~1-1.5 GB for a large crop, and falls back to CPU if VRAM is tight.',
+                                     choices=("cpu", "gpu"))
     face_id_margin: float = setting(0.0, "SparseID (objective.face_id): stop pushing once a face crop's ArcFace "
                                          "cosine reaches this target (hinge loss relu(margin - cos)), preventing "
                                          "late-stage over-baking and class bleed on easy shots while keeping full "

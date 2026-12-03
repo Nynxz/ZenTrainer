@@ -234,6 +234,7 @@ def test_face_identity_end_to_end_backprop_and_gating(tmp_path, monkeypatch, str
     loss, raw_val = face_id.loss(tr, pred, torch.tensor([0.80, 0.35]), [0, 1])
     assert loss is not None and raw_val is not None
     assert torch.isfinite(loss) and 0.0 <= raw_val <= 2.0
+    assert face_id._resident is None  # the CPU default (face_id_device="cpu") never occupies a device
     loss.backward()
     assert pred.grad is not None
     assert pred.grad[0].abs().sum().item() == 0.0  # sample 0 was sigma=0.80 (skipped)
@@ -306,7 +307,7 @@ def test_detached_vae_fails_fast_at_startup(tmp_path, monkeypatch):
         fid.FaceIdentity(tr)
 
 
-def test_gpu_crop_matches_cpu_and_offloads_back_to_cpu(tmp_path, monkeypatch):
+def test_gpu_crop_matches_cpu_and_keeps_decoder_resident(tmp_path, monkeypatch):
     if not torch.cuda.is_available():
         pytest.skip("CUDA required for GPU crop decode test")
     import zentrainer.analysis.faces as af
@@ -355,13 +356,31 @@ def test_gpu_crop_matches_cpu_and_offloads_back_to_cpu(tmp_path, monkeypatch):
     assert seen_gpu == {"device": "cuda", "decoder_cuda": True, "rec_cuda": True, "shared_rec_cuda": False}
     assert f_gpu.rec is not rec
     assert rec(torch.zeros(1, 3, 112, 112)).device.type == "cpu"
-    # Immediately offloaded back to CPU before DiT backward even begins
-    assert not any(t.is_cuda for t in f_gpu.decoder.parameters())
-    assert not any(t.is_cuda for t in f_gpu.rec.parameters())
+
+    # A GPU crop keeps decoder + private recognizer resident instead of round-tripping them per step
+    assert f_gpu._resident is not None and f_gpu._resident.type == "cuda"
+    assert any(t.is_cuda for t in f_gpu.decoder.parameters())
+    assert any(t.is_cuda for t in f_gpu.rec.parameters())
+    assert f_cpu._resident is None  # the CPU default never occupies a device
 
     loss_cpu.backward()
     loss_gpu.backward()
     torch.testing.assert_close(p_gpu.grad, p_cpu.grad, atol=1e-4, rtol=1e-3)
+    assert any(t.is_cuda for t in f_gpu.decoder.parameters())
+
+    # A second crop reuses the residency: neither network leaves the GPU in between
+    p_gpu2 = base.clone().requires_grad_(True)
+    loss_gpu2, _ = f_gpu.loss(tr_gpu, p_gpu2, torch.tensor([0.35]), [0])
+    assert loss_gpu2 is not None
+    assert any(t.is_cuda for t in f_gpu.decoder.parameters())
+    assert any(t.is_cuda for t in f_gpu.rec.parameters())
+
+    # Samples (trainer.enter_inference) and teardown hand the VAE back on CPU
+    f_gpu.restore_vae()
+    assert f_gpu._resident is None
+    assert not any(t.is_cuda for t in f_gpu.decoder.parameters())
+    assert not any(t.is_cuda for t in f_gpu.rec.parameters())
+    f_gpu.close()
     assert not any(t.is_cuda for t in f_gpu.decoder.parameters())
     assert not any(t.is_cuda for t in f_gpu.rec.parameters())
 
@@ -371,6 +390,7 @@ def test_gpu_crop_matches_cpu_and_offloads_back_to_cpu(tmp_path, monkeypatch):
     f_next = fid.FaceIdentity(tr_next)
     assert not any(t.is_cuda for t in f_next.rec.parameters())
     f_next.close()
+    f_cpu.close()
 
 
 def test_checkpointed_decoder_matches_exact_grad_and_restores():

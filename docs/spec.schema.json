@@ -366,6 +366,12 @@
           "default": null,
           "exclusiveMinimum": 0
         },
+        "lokr_factor": {
+          "type": "integer",
+          "description": "LoKr: Kronecker factor (e.g. 8 splits a 4096-wide layer into 8x512). 0 = full-matrix LoKr using `rank` as the factor; > 0 = decomposed LoKr where W2 is low-rank at `rank` and `alpha` (like LyCORIS/Kohya, ~10-16x smaller files).",
+          "default": 0,
+          "minimum": 0
+        },
         "lora_dtype": {
           "type": "string",
           "description": "What the adapter trains in. fp32: AdamW's steps on a LoRA are smaller than bf16 can represent at the weights' size, so most would round away. bf16 only with an optimizer that rounds stochastically (Automagic).",
@@ -722,7 +728,7 @@
         },
         "face_id_device": {
           "type": "string",
-          "description": "SparseID (objective.face_id): where to decode the cropped face patch and run ArcFace. \"cpu\" (default) adds zero GPU VRAM; \"gpu\" runs ~6-12x faster (big speedup on 16x/32-channel VAEs) using ~1-1.5 GB transient VRAM and falls back to CPU if VRAM is tight.",
+          "description": "SparseID (objective.face_id): where to decode the cropped face patch and run ArcFace. \"cpu\" (default) adds zero GPU VRAM; \"gpu\" runs ~6-12x faster (big speedup on 16x/32-channel VAEs), keeps the decoder and recognizer resident (~0.4 GB held for a 16x Flux.2 VAE) between crops, still needs ~1-1.5 GB for a large crop, and falls back to CPU if VRAM is tight.",
           "default": "cpu",
           "enum": [
             "cpu",

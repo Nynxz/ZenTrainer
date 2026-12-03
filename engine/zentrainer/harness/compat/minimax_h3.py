@@ -13,7 +13,7 @@
   that stream for their backward ("modified by an inplace operation"). Out of place in training.
 - MiniMax-H3-Image has an output head per step of its own sigma grid, picked by where the step
   sits in the sampler's schedule (transformer_options["sample_sigmas"]). Training has no
-  schedule, so the grid stands in: a σ on the grid trains that one head.
+  schedule, so the grid stands in: each σ (discrete or continuous) trains its nearest head.
 """
 
 from __future__ import annotations

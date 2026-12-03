@@ -9,9 +9,30 @@ and Manager show.
   in a slim row between the plot and x-axis step counts with collision clamping so they never
   overlap ticks or adjacent stages; clicking a label toggles a gradient highlight that ramps in
   across the blend window and continues through that resolution.
+
+- **SparseID: GPU decoder and recognizer stay resident between face crops.** With
+  `face_id_device: "gpu"`, SparseID used to move the VAE decoder and the ArcFace recognizer to the
+  GPU for every face crop and straight back to the CPU afterwards — a CPU-side dtype conversion plus
+  both PCIe directions (~0.2 s of pure overhead per face step on a 16x Flux.2 VAE, which faces the
+  DiT's own backward stall). They now stay on the GPU while SparseID is active and are handed back on
+  CPU for samples (`trainer.enter_inference`) and at teardown; a VRAM OOM still offloads, frees and
+  falls back to CPU exactly as before. Holds ~0.4 GB more VRAM while enabled, already covered by the
+  existing SparseID VRAM reserve.
+
+- **Decomposed LoKr (`network.lokr_factor`).** Adds an optional Kronecker factor for LoKr runs (e.g.
+  `lokr_factor: 8` with `rank: 16`, `alpha: 16`) that splits each linear layer by the factor and
+  decomposes `W2` into low-rank `lokr_w2_a @ lokr_w2_b`, cutting checkpoint sizes by ~10–16× while
+  staying 100% compatible with stock ComfyUI's `LoraLoader` and ZenTrainer's fused int8 backward
+  (`_LoKrInt8`). Default `0` keeps full-matrix LoKr for existing runs.
+
 - **High-frequency detail loss (`objective.haar_hf`).** Adds an optional 1-level 2D Haar wavelet
   high-frequency term (`LH² + HL² + HH²`) on the latent error to sharpen fine facial geometry and
   texture with no additional model forward (validation loss stays plain for direct comparison).
+- **MiniMax-H3-Image: circlestone-labs undistill adapter & continuous timestep defaults.** Adds
+  `circlestone-labs/MiniMax-H3-Image-Undistill-Lora` (`minimax_h3_image_undistill_lora.safetensors`)
+  as the suggested training adapter for `minimax-h3-image` and switches the profile from the discrete
+  6-step scheduler to continuous timesteps (`uniform`, `shift: 0`) so it trains like a normal base
+  model while keeping Ostris's v1 adapter available in the picker.
 - **Fused W8A16 int8 backward (`memory.int8_backward: "fused"`) on LoRA/LoKr bypass and `compile_blocks`.**
   Routes `_LoRAInt8` / `_LoKrInt8` fused bypass layers through Triton's `w8a16_backward` kernel
   instead of falling back to bf16 weight dequantization, and wraps the kernel as an opaque custom

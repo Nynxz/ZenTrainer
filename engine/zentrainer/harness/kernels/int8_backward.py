@@ -766,10 +766,17 @@ def _is_plain_lora(mod) -> bool:
 
 
 def _is_plain_lokr(mod) -> bool:
-    return (type(mod).__name__ == "LokrDiff" and not getattr(mod, "use_tucker", False)
-            and not getattr(mod, "w1_rebuild", True) and not getattr(mod, "w2_rebuild", True)
-            and getattr(mod, "lokr_w1", None) is not None and getattr(mod, "lokr_w2", None) is not None
-            and mod.lokr_w1.ndim == 2 and mod.lokr_w2.ndim == 2)
+    if (type(mod).__name__ != "LokrDiff" or getattr(mod, "use_tucker", False)
+            or getattr(mod, "w1_rebuild", True)):
+        return False
+    w1 = getattr(mod, "lokr_w1", None)
+    if w1 is None or w1.ndim != 2:
+        return False
+    if getattr(mod, "w2_rebuild", False):
+        w2a, w2b = getattr(mod, "lokr_w2_a", None), getattr(mod, "lokr_w2_b", None)
+        return w2a is not None and w2b is not None and w2a.ndim == 2 and w2b.ndim == 2
+    w2 = getattr(mod, "lokr_w2", None)
+    return w2 is not None and w2.ndim == 2
 
 
 def _frozen_lora_terms(mod, strength: float) -> list[tuple] | None:
@@ -853,6 +860,7 @@ class LoKrBeside(_PassesOn, torch.nn.Module):
             self.assisted = None
         self.__dict__["layer"] = layer  # not a submodule: its weights aren't the adapter's
         self._frozen = frozen_terms
+        self._w2_scale = (float(lokr.alpha) / lokr.rankb) if getattr(lokr, "w2_rebuild", False) else 1.0
 
     def _inner(self) -> list:
         return [self.assisted] if self.assisted is not None else [self.lokr]
@@ -883,7 +891,9 @@ class LoKrBeside(_PassesOn, torch.nn.Module):
         scale = mult * st
         frozen = (self._frozen if mult == 1.0 or not self._frozen
                   else tuple((fa, fb, fs * mult, foff) for fa, fb, fs, foff in self._frozen))
-        return _LoKrInt8.apply(x, self.lokr.lokr_w1, self.lokr.lokr_w2, scale, m, org_forward, frozen)
+        w2 = ((self.lokr.lokr_w2_a @ self.lokr.lokr_w2_b) * self._w2_scale
+              if self.lokr.w2_rebuild else self.lokr.lokr_w2)
+        return _LoKrInt8.apply(x, self.lokr.lokr_w1, w2, scale, m, org_forward, frozen)
 
 
 def lora_beside(adapter, layer):

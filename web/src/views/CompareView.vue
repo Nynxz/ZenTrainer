@@ -93,6 +93,7 @@ const LABELS: Record<string, string> = {
   'optim.lotus_auto_lr': 'Lotus adaptive LR',
   'optim.adapter_geo': 'Adapter geometry',
   'network.algorithm': 'Algorithm',
+  'network.lokr_factor': 'LoKr factor',
   'network.rank': 'Rank',
   'network.alpha': 'Alpha',
   'network.targets': 'Target layers',
@@ -159,6 +160,7 @@ const PRIORITY = [
   'optim.lr_floor',
   'optim.warmup_steps',
   'network.algorithm',
+  'network.lokr_factor',
   'network.rank',
   'network.alpha',
   'network.targets',
@@ -214,6 +216,7 @@ function effectiveVal(spec: Record<string, unknown>, path: string, raw: unknown)
   if ((path === 'memory.grad_checkpoint_skip' || path === 'memory.checkpoint_save') && !mem.gradient_checkpointing) return null
   if (path === 'samples.turbo_strength' && !samp.turbo_lora) return null
   if (path === 'objective.haar_hf' && raw == null) return 0
+  if (path === 'network.lokr_factor') return net.algorithm === 'LoKr' ? (raw ?? 0) : null
   return raw
 }
 
@@ -254,7 +257,9 @@ const allSetupRows = computed(() => {
   const sb = b.value.spec as unknown as Record<string, unknown>
   const fa = flattenSpec(sa)
   const fb = flattenSpec(sb)
-  const paths = [...new Set([...fa.keys(), ...fb.keys()])]
+  const pathSet = new Set([...fa.keys(), ...fb.keys()])
+  if (fa.get('network.algorithm') === 'LoKr' || fb.get('network.algorithm') === 'LoKr') pathSet.add('network.lokr_factor')
+  const paths = [...pathSet]
   paths.sort((p, q) => {
     const ip = PRIORITY.indexOf(p)
     const iq = PRIORITY.indexOf(q)
