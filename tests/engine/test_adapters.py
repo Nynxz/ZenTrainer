@@ -17,3 +17,8 @@ def test_catalog_names_are_unique_files():
     assert len(names) == len(set(names))
     assert all(n.endswith(".safetensors") and "/" not in n for n in names)
     assert adapters.CURATED[0].suggest and "minimax-h3" in adapters.CURATED[0].families
+    h3_img = [a for a in adapters.CURATED if "minimax-h3-image" in a.families]
+    suggested = [a for a in h3_img if a.suggest]
+    assert [a.id for a in suggested] == ["circlestone-h3-image-undistill"]
+    assert suggested[0].name == "minimax_h3_image_undistill_lora.safetensors"
+    assert any(a.id == "ostris-h3-image-v1" for a in h3_img)
