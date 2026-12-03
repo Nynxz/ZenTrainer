@@ -5,6 +5,11 @@ and Manager show.
 
 ## Unreleased
 
+- **Loss chart: non-overlapping resolution stage markers.** Places resolution-stage labels (`→ 1024`)
+  in a slim row between the plot and x-axis step counts with collision clamping so they never
+  overlap ticks or adjacent stages; clicking a label toggles a gradient highlight that ramps in
+  across the blend window and continues through that resolution.
+
 - **SparseID: GPU decoder and recognizer stay resident between face crops.** With
   `face_id_device: "gpu"`, SparseID used to move the VAE decoder and the ArcFace recognizer to the
   GPU for every face crop and straight back to the CPU afterwards — a CPU-side dtype conversion plus
