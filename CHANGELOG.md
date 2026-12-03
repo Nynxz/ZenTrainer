@@ -5,6 +5,15 @@ and Manager show.
 
 ## Unreleased
 
+- **SparseID: GPU decoder and recognizer stay resident between face crops.** With
+  `face_id_device: "gpu"`, SparseID used to move the VAE decoder and the ArcFace recognizer to the
+  GPU for every face crop and straight back to the CPU afterwards — a CPU-side dtype conversion plus
+  both PCIe directions (~0.2 s of pure overhead per face step on a 16x Flux.2 VAE, which faces the
+  DiT's own backward stall). They now stay on the GPU while SparseID is active and are handed back on
+  CPU for samples (`trainer.enter_inference`) and at teardown; a VRAM OOM still offloads, frees and
+  falls back to CPU exactly as before. Holds ~0.4 GB more VRAM while enabled, already covered by the
+  existing SparseID VRAM reserve.
+
 - **Decomposed LoKr (`network.lokr_factor`).** Adds an optional Kronecker factor for LoKr runs (e.g.
   `lokr_factor: 8` with `rank: 16`, `alpha: 16`) that splits each linear layer by the factor and
   decomposes `W2` into low-rank `lokr_w2_a @ lokr_w2_b`, cutting checkpoint sizes by ~10–16× while

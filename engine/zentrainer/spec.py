@@ -267,8 +267,10 @@ class ObjectiveSpec:
                                          "0 = from step 1.", ge=0, lt=1)
     face_id_device: str = setting("cpu", 'SparseID (objective.face_id): where to decode the cropped face patch and run '
                                          'ArcFace. "cpu" (default) adds zero GPU VRAM; "gpu" runs ~6-12x faster '
-                                         '(big speedup on 16x/32-channel VAEs) using ~1-1.5 GB transient VRAM and '
-                                         'falls back to CPU if VRAM is tight.', choices=("cpu", "gpu"))
+                                         '(big speedup on 16x/32-channel VAEs), keeps the decoder and recognizer '
+                                         'resident (~0.4 GB held for a 16x Flux.2 VAE) between crops, still needs '
+                                         '~1-1.5 GB for a large crop, and falls back to CPU if VRAM is tight.',
+                                     choices=("cpu", "gpu"))
     face_id_margin: float = setting(0.0, "SparseID (objective.face_id): stop pushing once a face crop's ArcFace "
                                          "cosine reaches this target (hinge loss relu(margin - cos)), preventing "
                                          "late-stage over-baking and class bleed on easy shots while keeping full "
