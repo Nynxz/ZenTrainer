@@ -728,7 +728,7 @@
         },
         "face_id_device": {
           "type": "string",
-          "description": "SparseID (objective.face_id): where to decode the cropped face patch and run ArcFace. \"cpu\" (default) adds zero GPU VRAM; \"gpu\" runs ~6-12x faster (big speedup on 16x/32-channel VAEs) using ~1-1.5 GB transient VRAM and falls back to CPU if VRAM is tight.",
+          "description": "SparseID (objective.face_id): where to decode the cropped face patch and run ArcFace. \"cpu\" (default) adds zero GPU VRAM; \"gpu\" runs ~6-12x faster (big speedup on 16x/32-channel VAEs), keeps the decoder and recognizer resident (~0.4 GB held for a 16x Flux.2 VAE) between crops, still needs ~1-1.5 GB for a large crop, and falls back to CPU if VRAM is tight.",
           "default": "cpu",
           "enum": [
             "cpu",

@@ -7,8 +7,9 @@ unit identity centroid (or one centroid per subfolder trigger when dataset.folde
 
 During training, on eligible steps (every `face_id_every` steps after `face_id_start`, on at most
 one mid/low-noise image per optimizer step), slices only the padded latent rectangle covering that
-face, decodes that small patch on CPU (or CUDA when `face_id_device="gpu"`) through the frozen VAE
-decoder, warps to 112x112 with differentiable `grid_sample`, and returns
+face, decodes that small patch through the frozen VAE decoder (on CUDA when
+`face_id_device="gpu"`, where the decoder and the private recognizer stay resident between crops;
+on CPU otherwise), warps to 112x112 with differentiable `grid_sample`, and returns
 `weight * (1 - cosine(emb, target))` (or `weight * relu(margin - cosine)` when `face_id_margin > 0`).
 Zero extra VRAM on CPU and works across image VAEs (4D/5D, 8x/16x/32x, RGB/RGBA, [-1, 1] or
 [0, 1] output ranges) and all resolution stages.
@@ -325,6 +326,10 @@ class FaceIdentity:
         self.decode_dtype = torch.bfloat16 if (want_bf16 and _cpu_bf16_fast()) else torch.float32
         self._logged_first_crop = False
         self._cl_ready = False
+        # Device where the decoder + private recognizer stay resident between crops (set by
+        # `_ensure_gpu`; cleared by the CPU decoder path, `restore_vae` and `close`).
+        self._resident: torch.device | None = None
+        self._logged_resident = False
         self._gpu_reserve: int | None = None
         self._gpu_oom_area: int | None = None
         self._gpu_oom_streak: int = 0
@@ -454,25 +459,57 @@ class FaceIdentity:
 
     def _ensure_cpu_decoder(self, dtype: torch.dtype | None = None) -> None:
         self._detach_vae_patcher()
+        self._resident = None
         dt = dtype if dtype is not None else getattr(self, "_orig_dtype", self.decode_dtype)
         if self._decoder_needs(torch.device("cpu"), dt):
             self.decoder.to(device="cpu", dtype=dt)
 
+    def _ensure_gpu(self, dev: torch.device, dtype: torch.dtype) -> None:
+        """Keep the decoder and the private recognizer resident on `dev` between SparseID crops.
+
+        A crop needs the whole decoder on the GPU either way, so staying resident costs only the
+        weights held across the DiT backward (the reserve `gpu_reserve_bytes` already accounts for
+        them). Moving back and forth instead pays a CPU-side dtype conversion plus both PCIe
+        directions — measured at ~0.2 s per face step for a 16x Flux.2 VAE.
+        """
+        self._detach_vae_patcher()
+        if self._decoder_needs(dev, dtype):
+            if getattr(self, "_cl_ready", False):
+                self.decoder.to(device=dev, dtype=dtype, memory_format=torch.contiguous_format)
+                self._cl_ready = False
+            else:
+                self.decoder.to(device=dev, dtype=dtype)
+        if any(t.device != dev for t in itertools.chain(self.rec.parameters(), self.rec.buffers())):
+            self.rec.to(dev)
+        if getattr(self, "_resident", None) != dev:
+            self._resident = dev
+
+    def _log_resident(self) -> None:
+        """Say once that a real face crop left the decoder + recognizer on the GPU (never during
+        the startup probe, which pins only to prove the CUDA backward works and unpins again)."""
+        self._logged_resident = True
+        mb = sum(t.numel() * t.element_size() for t in itertools.chain(
+            self.decoder.parameters(), self.decoder.buffers())) / (1024 * 1024)
+        logging.info("[ZenTrainer] SparseID: keeping the VAE decoder (%.0f MB) and the face "
+                     "recognizer resident on %s between face crops", mb, self._resident)
+
     def restore_vae(self) -> None:
         """Restore the shared VAE decoder to CPU, its original dtype, and contiguous layout
-        before ComfyUI's sampler or DynamicVRAM loader uses it again."""
+        before ComfyUI's sampler or DynamicVRAM loader uses it again, and offload the private
+        recognizer. Ends GPU residency (`_ensure_gpu` re-establishes it on the next crop)."""
         self._detach_vae_patcher()
+        self._resident = None
         orig_dt = getattr(self, "_orig_dtype", self.decode_dtype)
         if getattr(self, "_cl_ready", False):
             self.decoder.to(device="cpu", dtype=orig_dt, memory_format=torch.contiguous_format)
             self._cl_ready = False
         elif self._decoder_needs(torch.device("cpu"), orig_dt):
             self.decoder.to(device="cpu", dtype=orig_dt)
+        if any(t.is_cuda for t in itertools.chain(self.rec.parameters(), self.rec.buffers())):
+            self.rec.to("cpu")
 
     def _move_to_cpu(self) -> None:
         self.restore_vae()
-        if any(t.is_cuda for t in itertools.chain(self.rec.parameters(), self.rec.buffers())):
-            self.rec.to("cpu")
 
     def close(self) -> None:
         """Restore the shared VAE decoder and offload the private recognizer on run teardown."""
@@ -485,13 +522,7 @@ class FaceIdentity:
         if dev.type == "cpu":
             self._ensure_cpu_decoder(dt)
         else:
-            self._detach_vae_patcher()
-            if self._decoder_needs(dev, dt):
-                if getattr(self, "_cl_ready", False):
-                    self.decoder.to(device=dev, dtype=dt, memory_format=torch.contiguous_format)
-                    self._cl_ready = False
-                else:
-                    self.decoder.to(device=dev, dtype=dt)
+            self._ensure_gpu(dev, dt)
         if self.latent_dim == 2 and z.ndim == 5:
             z = z[:, :, 0]
         z = z.to(dev, dt)
@@ -573,7 +604,9 @@ class FaceIdentity:
 
     def gpu_reserve_bytes(self) -> int:
         """Estimated extra CUDA VRAM needed for a GPU SparseID crop decode+backward while DiT
-        forward activations are live, so auto un-checkpointing leaves room for it."""
+        forward activations are live, so auto un-checkpointing leaves room for it. Counts the
+        decoder + recognizer weights even while they are resident: a stable over-estimate costs a
+        little checkpointing, an under-estimate costs the run."""
         if self.device_pref != "gpu":
             return 0
         if self._gpu_reserve is None:
@@ -599,7 +632,7 @@ class FaceIdentity:
                    device: torch.device) -> tuple[torch.Tensor | None, float | None, float | None]:
         """Run crop forward + backward on `device` against a detached leaf so both forward and
         backward are covered by the GPU OOM fallback and the decoder/ArcFace can offload back to
-        CPU before the DiT backward pass runs. Returns `(grad_crop, opt_val, raw_dist)`."""
+        CPU (or stay resident for the next crop). Returns `(grad_crop, opt_val, raw_dist)`."""
         z_leaf = z_crop.detach().requires_grad_(True)
         with _differentiable_kitchen(device.type == "cuda"):
             opt_loss, raw_dist = self._eval_crop(z_leaf, grid, target, device)
@@ -695,9 +728,12 @@ class FaceIdentity:
                 dev = torch.device("cpu")
                 grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
             finally:
-                # Offload decoder + ArcFace back to CPU before DiT backward runs and so ComfyUI's
-                # VAE patcher always finds it on CPU.
-                self._move_to_cpu()
+                # A successful GPU crop leaves the decoder + recognizer resident for the next one;
+                # after an OOM/one-shot move put the shared VAE back where ComfyUI expects it.
+                if getattr(self, "_resident", None) is None:
+                    self._move_to_cpu()
+                elif not getattr(self, "_logged_resident", False):
+                    self._log_resident()
         else:
             grad_crop, opt_val, raw_val = self._crop_grad(z_crop, grid, ft.target, dev)
         if t0:
