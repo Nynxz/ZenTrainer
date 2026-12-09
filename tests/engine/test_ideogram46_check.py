@@ -1,5 +1,5 @@
 """A ComfyUI without Ideogram 4.6 loads a 4.6 file as Ideogram 4 (wrong latent scaling): the run
-stops at load with a message instead of training on it."""
+stops at load with a message instead of training on it. And only 4.6 trains edits."""
 
 import pytest
 import torch
@@ -38,3 +38,19 @@ def test_comfyui_with_46_loads_it(tmp_path):
     dm.ref_latent_proj = None  # ComfyUI with 4.6 has the attribute (None on a 4.0 file)
     _check_ideogram46(Patcher(dm), _file(tmp_path, ["ref_latent_proj.weight"]))
 
+
+def test_only_ideogram_46_trains_edits():
+    from zentrainer.harness.data.edit import takes_references
+
+    class Ideogram4:  # ComfyUI's model class, shared by 4.0 and 4.6, reads references
+        def extra_conds(self, **kwargs):
+            return kwargs.get("reference_latents")
+
+    def model(ref_latent_proj):
+        m = Ideogram4()
+        m.diffusion_model = Ideogram4Transformer2DModel()
+        m.diffusion_model.ref_latent_proj = ref_latent_proj
+        return m
+
+    assert takes_references(model(torch.nn.Linear(1, 1)))
+    assert not takes_references(model(None))  # 4.0: no weights for references, it would drop them

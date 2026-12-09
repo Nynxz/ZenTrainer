@@ -26,9 +26,13 @@ def _reads(model, key: str) -> bool:
 
 def takes_references(model) -> bool:
     """Whether this ComfyUI model takes reference inputs: reference_latents, or MiniMax H3's own
-    reference blocks; or MOSS Image, which ZenTrainer's patch teaches them (moss_refs.py)."""
+    reference blocks; or MOSS Image, which ZenTrainer's patch teaches them (moss_refs.py).
+    Ideogram 4 and 4.6 share a model class that reads reference_latents, but only 4.6 has the
+    weights for them (ref_latent_proj): 4.0 drops them, so it would train the pairs as plain pictures."""
     from ..moss_refs import supports
 
+    if getattr(model.diffusion_model, "ref_latent_proj", True) is None:
+        return False
     return _reads(model, "reference_latents") or is_h3(model) or supports(model)
 
 
