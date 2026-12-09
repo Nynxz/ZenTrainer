@@ -5,6 +5,11 @@ and Manager show.
 
 ## Unreleased
 
+- **Ideogram 4 trains correctly in bf16.** Under ZenTrainer's training autocast, Ideogram 4's
+  image positions were computed in bf16, which can't tell them apart at the size they start at
+  (65536), so the model saw a scrambled picture: its prediction at noise 0.9 kept a cosine of 0.33 to
+  ComfyUI's own. They're now computed without autocast, during runs and their samples.
+
 - **Loss chart: non-overlapping resolution stage markers.** Places resolution-stage labels (`→ 1024`)
   in a slim row between the plot and x-axis step counts with collision clamping so they never
   overlap ticks or adjacent stages; clicking a label toggles a gradient highlight that ramps in

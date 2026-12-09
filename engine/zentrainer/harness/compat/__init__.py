@@ -25,9 +25,9 @@ in_run = False  # a ZenTrainer run is going, its samples included (Trainer.run s
 def apply(qk_rope: bool = False) -> None:
     global fused_qk_rope
     fused_qk_rope = qk_rope
-    from . import cosmos, flux, flux3, krea2, minimax_h3, moss, qwen_image21
+    from . import cosmos, flux, flux3, ideogram4, krea2, minimax_h3, moss, qwen_image21
 
-    for model in (minimax_h3, flux3, krea2, moss, qwen_image21, cosmos, flux):
+    for model in (minimax_h3, flux3, krea2, moss, qwen_image21, cosmos, flux, ideogram4):
         model.apply()
     if qk_rope:
         logging.info("[ZenTrainer] fused q/k norm + rope while training, for Krea 2, MOSS and MiniMax H3 (memory.fused_qk_rope)")
