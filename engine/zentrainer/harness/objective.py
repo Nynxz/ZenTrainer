@@ -138,6 +138,37 @@ def scheduler_sigmas(model_sampling, name: str, steps: int) -> torch.Tensor:
     return sigmas[sigmas > 0]
 
 
+SIZE_INPUTS = {"steps", "width", "height"}
+
+
+def node_sigmas(name: str, options: dict, steps: int, width: int, height: int) -> torch.Tensor | None:
+    """The sigmas of a ComfyUI scheduler node that makes them from the steps and the picture's
+    size (Ideogram4Scheduler, Flux2Scheduler), its other inputs from `options`; None when `name` is
+    one of KSampler's schedulers."""
+    import comfy.samplers
+
+    if name in comfy.samplers.SCHEDULER_NAMES:
+        return None
+    import nodes
+
+    cls = nodes.NODE_CLASS_MAPPINGS.get(name)
+    if cls is None or tuple(cls.RETURN_TYPES) != ("SIGMAS",):
+        raise ValueError(f"samples.scheduler {name!r} is neither one of ComfyUI's schedulers nor a scheduler node "
+                         "this ComfyUI has")
+    inputs = cls.INPUT_TYPES()
+    required = set(inputs.get("required", {}))
+    if not SIZE_INPUTS <= required:
+        raise ValueError(f"samples.scheduler {name}: ZenTrainer can only use scheduler nodes that take steps, width "
+                         f"and height (it takes {', '.join(sorted(required))})")
+    if missing := sorted(required - SIZE_INPUTS - set(options)):
+        raise ValueError(f"samples.scheduler {name} needs samples.scheduler_options: {', '.join(missing)}")
+    known = (required | set(inputs.get("optional", {}))) - SIZE_INPUTS  # the size comes from each sample
+    if unknown := sorted(set(options) - known):
+        raise ValueError(f"samples.scheduler_options: {name} takes no {', '.join(unknown)} there")
+    out = getattr(cls(), cls.FUNCTION)(steps=steps, width=width, height=height, **options)
+    return getattr(out, "result", out)[0].float().cpu()
+
+
 def sigmas_for(model_sampling, percents: torch.Tensor, shift: float = 0.0,
                schedule: torch.Tensor | None = None) -> torch.Tensor:
     """σ for each percent: the model's own schedule, or for flow models with `shift` set, the

@@ -7,10 +7,23 @@ import sys
 import types
 
 import pytest
+import torch
 
 from zentrainer import paths
 from zentrainer.runs import preflight
 from zentrainer.spec import TrainSpec
+
+
+class SizeScheduler:  # a scheduler node like Ideogram4Scheduler
+    RETURN_TYPES = ("SIGMAS",)
+    FUNCTION = "run"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"steps": ("INT",), "width": ("INT",), "height": ("INT",), "mu": ("FLOAT",)}}
+
+    def run(self, steps, width, height, mu):
+        return (torch.tensor([1.0, 0.0]),)
 
 
 @pytest.fixture
@@ -23,10 +36,12 @@ def comfy(tmp_path, monkeypatch):
     samplers.KSampler = types.SimpleNamespace(SAMPLERS=["euler", "dpmpp_2m"])
     samplers.SAMPLER_NAMES = ["euler", "dpmpp_2m"]
     samplers.SCHEDULER_HANDLERS = {"simple": None, "normal": None, "beta": None}
+    samplers.SCHEDULER_NAMES = list(samplers.SCHEDULER_HANDLERS)
     sd = types.ModuleType("comfy.sd")
     sd.CLIPType = enum.Enum("CLIPType", "STABLE_DIFFUSION FLUX2 QWEN_IMAGE")
     nodes = types.ModuleType("nodes")
     nodes.VAELoader = types.SimpleNamespace(vae_list=lambda _self: ["flux2-vae.safetensors", "pixel_space"])
+    nodes.NODE_CLASS_MAPPINGS = {"SizeScheduler": SizeScheduler}
     comfy_pkg = types.ModuleType("comfy")
     comfy_pkg.samplers, comfy_pkg.sd = samplers, sd
     for name, mod in (("folder_paths", fp), ("comfy", comfy_pkg), ("comfy.samplers", samplers), ("comfy.sd", sd), ("nodes", nodes)):
@@ -71,3 +86,9 @@ def test_a_list_an_older_comfyui_keeps_differently_is_skipped_not_refused(comfy,
     monkeypatch.setattr(sys.modules["nodes"], "VAELoader", types.SimpleNamespace(vae_list=lambda: ["flux2-vae.safetensors"]))
     assert preflight.problems(spec(samples={"scheduler": "karras"}, model={"vae_name": "pixel_space"})) == []
     assert preflight.problems(spec(model={"unet_name": "flux2/kelin.safetensors"}))[0].startswith("model.unet_name: no diffusion")
+
+
+def test_a_scheduler_node_is_checked_for_its_inputs(comfy):
+    assert preflight.problems(spec(samples={"scheduler": "SizeScheduler", "scheduler_options": {"mu": 1.25}})) == []
+    assert preflight.problems(spec(samples={"scheduler": "SizeScheduler"})) == [
+        "samples.scheduler SizeScheduler needs samples.scheduler_options: mu"]

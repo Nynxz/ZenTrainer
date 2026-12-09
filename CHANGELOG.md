@@ -7,10 +7,16 @@ and Manager show.
 
 - **Ideogram 4.6.** In the model list, with a profile from Ideogram's LoRA recipe, Ostris's training
   adapter in the adapter picker (keep it on: without it a LoRA breaks 4.6's 12-step sampling), and
-  samples on Ideogram's 12-step, no-guidance schedule. ZenTrainer now installs ComfyUI v0.48.0, the
+  samples on Ideogram's 12-step, no-guidance schedule (from ComfyUI's Ideogram 4 Scheduler, so
+  each sample size gets its own). ZenTrainer now installs ComfyUI v0.48.0, the
   first with Ideogram 4.6; on an older ComfyUI a run stops at load instead of training on wrongly
   scaled latents. Edit training (control sets as reference pictures) works on 4.6 too. The trigger
   word goes into the summary of a caption in Ideogram's JSON format, as it does for Fibo's.
+
+- **Samples on a ComfyUI scheduler node.** A run's sample scheduler can be a scheduler node that
+  works from the steps and the picture's size, such as Ideogram 4 Scheduler or Flux 2 Scheduler,
+  with its own settings in `samples.scheduler_options`. Each sample size gets its own schedule, and
+  a node this ComfyUI doesn't have, or a missing setting, stops the run when it's submitted.
 
 - **Ideogram 4 trains correctly in bf16.** Under ZenTrainer's training autocast, Ideogram 4's
   image positions were computed in bf16, which can't tell them apart at the size they start at

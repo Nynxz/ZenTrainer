@@ -43,11 +43,18 @@ function clearTurbo() {
 function setSteps(v: { steps: number; cfg: number }) {
   Object.assign(spec.samples, v)
 }
-// the scheduler, or "custom": the sigmas typed here (steps then follow from them)
-const scheduleItems = computed(() => [...items(choices.scheduler ?? ['normal']), { value: 'custom', label: 'Custom sigmas', keywords: 'custom sigmas manual' }])
+// the scheduler, or "custom": the sigmas typed here (steps then follow from them). A profile can
+// also pick a ComfyUI scheduler node (Ideogram4Scheduler), which makes each sample size its own sigmas
+const schedulerNode = computed(() => (choices.scheduler ?? ['normal']).includes(spec.samples.scheduler) ? null : spec.samples.scheduler)
+const scheduleItems = computed(() => [
+  ...items(choices.scheduler ?? ['normal']),
+  ...(schedulerNode.value ? [{ value: schedulerNode.value, label: `${schedulerNode.value} (ComfyUI node)` }] : []),
+  { value: 'custom', label: 'Custom sigmas', keywords: 'custom sigmas manual' },
+])
 const schedule = computed({
   get: () => (spec.samples.sigmas?.length ? 'custom' : spec.samples.scheduler),
   set: (v: string) => {
+    if (v !== schedulerNode.value) spec.samples.scheduler_options = {} // the node's own inputs go with it
     if (v === 'custom') spec.samples.sigmas = spec.samples.sigmas?.length ? spec.samples.sigmas : [1, 0.9, 0.75, 0.55, 0.35, 0.15, 0]
     else {
       spec.samples.sigmas = []

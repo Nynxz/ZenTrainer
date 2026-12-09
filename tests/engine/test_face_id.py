@@ -552,6 +552,9 @@ def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeyp
         return torch.ones_like(lat)
 
     sample_mod.sample = fake_sample
+    samplers_mod = types.ModuleType("comfy.samplers")
+    samplers_mod.SCHEDULER_NAMES = [s.samples.scheduler]
+    comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod
     comfy_mod.sample = sample_mod
@@ -560,7 +563,7 @@ def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeyp
 
     for name, mod in [
         ("comfy", comfy_mod), ("comfy.model_management", mm_mod),
-        ("comfy.sd", sd_mod), ("comfy.sample", sample_mod), ("folder_paths", fp_mod),
+        ("comfy.sd", sd_mod), ("comfy.sample", sample_mod), ("comfy.samplers", samplers_mod), ("folder_paths", fp_mod),
     ]:
         monkeypatch.setitem(sys.modules, name, mod)
 
@@ -970,6 +973,9 @@ def test_build_prior_latents_applies_turbo_lora_and_dedupes_classes(tmp_path, mo
     sample_mod.fix_empty_latent_channels = lambda p, lat: lat
     sample_mod.prepare_noise = lambda lat, seed: torch.zeros_like(lat)
     sample_mod.sample = lambda p, *a, **kw: (events.append(("sample", p.tag)), torch.ones_like(a[7]))[1]
+    samplers_mod = types.ModuleType("comfy.samplers")
+    samplers_mod.SCHEDULER_NAMES = [s.samples.scheduler]
+    comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod
     comfy_mod.utils = utils_mod
@@ -978,7 +984,8 @@ def test_build_prior_latents_applies_turbo_lora_and_dedupes_classes(tmp_path, mo
     fp_mod.get_full_path_or_raise = lambda kind, name: f"/{kind}/{name}"
     for name, mod in [
         ("comfy", comfy_mod), ("comfy.model_management", mm_mod), ("comfy.sd", sd_mod),
-        ("comfy.utils", utils_mod), ("comfy.sample", sample_mod), ("folder_paths", fp_mod),
+        ("comfy.utils", utils_mod), ("comfy.sample", sample_mod), ("comfy.samplers", samplers_mod),
+        ("folder_paths", fp_mod),
     ]:
         monkeypatch.setitem(sys.modules, name, mod)
 
