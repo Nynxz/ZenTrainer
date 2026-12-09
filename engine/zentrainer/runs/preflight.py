@@ -76,13 +76,15 @@ def problems(spec) -> list[str]:
     samplers = _listed("samplers", lambda: dict.fromkeys([*comfy.samplers.KSampler.SAMPLERS,
                                                             *comfy.samplers.SAMPLER_NAMES]))
     schedulers = _listed("schedulers", lambda: comfy.samplers.SCHEDULER_HANDLERS)
+    # samples go through KSampler, which takes only its own list and swaps other names for its first
+    ksampler_schedulers = _listed("KSampler's schedulers", lambda: comfy.samplers.KSampler.SCHEDULERS)
     out.append(_one_of("samples.sampler", s.sampler, samplers, "sampler"))
     if s.sigmas:  # custom sigmas replace the scheduler: renders give KSampler "simple" with them
         pass
     elif s.scheduler in (_listed("nodes", lambda: nodes.NODE_CLASS_MAPPINGS) or ()):
         out.append(_scheduler_node(s))  # a scheduler node (Ideogram4Scheduler)
     else:
-        out.append(_one_of("samples.scheduler", s.scheduler, schedulers, "scheduler"))
+        out.append(_one_of("samples.scheduler", s.scheduler, ksampler_schedulers, "scheduler"))
     if spec.objective.timesteps == "scheduler":
         out.append(_one_of("objective.timestep_scheduler", spec.objective.timestep_scheduler, schedulers, "scheduler"))
     for field, folder in (("dataset.folder", spec.dataset.folder), ("validation.dataset", spec.validation.dataset)):

@@ -557,7 +557,7 @@ def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeyp
 
     sample_mod.sample = fake_sample
     samplers_mod = types.ModuleType("comfy.samplers")
-    samplers_mod.SCHEDULER_HANDLERS = {s.samples.scheduler: None}
+    samplers_mod.KSampler = SimpleNamespace(SCHEDULERS=[s.samples.scheduler])
     comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod
@@ -1000,7 +1000,7 @@ def test_build_prior_latents_applies_turbo_lora_and_dedupes_classes(tmp_path, mo
     sample_mod.prepare_noise = lambda lat, seed: torch.zeros_like(lat)
     sample_mod.sample = lambda p, *a, **kw: (events.append(("sample", p.tag)), torch.ones_like(a[7]))[1]
     samplers_mod = types.ModuleType("comfy.samplers")
-    samplers_mod.SCHEDULER_HANDLERS = {s.samples.scheduler: None}
+    samplers_mod.KSampler = SimpleNamespace(SCHEDULERS=[s.samples.scheduler])
     comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod

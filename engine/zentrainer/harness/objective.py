@@ -148,7 +148,7 @@ def node_sigmas(name: str, options: dict, steps: int, width: int, height: int) -
     one of KSampler's schedulers."""
     import comfy.samplers
 
-    if name in comfy.samplers.SCHEDULER_HANDLERS:  # extensions add theirs here, after SCHEDULER_NAMES is made
+    if name in comfy.samplers.KSampler.SCHEDULERS:  # what KSampler takes: it swaps any other name for its first
         return None
     import nodes
 

@@ -36,7 +36,7 @@ class ModelScheduler:  # like BasicScheduler: needs the model, which ZenTrainer 
 @pytest.fixture(autouse=True)
 def comfy(monkeypatch):
     samplers = types.ModuleType("comfy.samplers")
-    samplers.SCHEDULER_HANDLERS = {"normal": None, "simple": None}
+    samplers.KSampler = types.SimpleNamespace(SCHEDULERS=["normal", "simple"])
     nodes = types.ModuleType("nodes")
     nodes.NODE_CLASS_MAPPINGS = {"SizeScheduler": SizeScheduler, "ModelScheduler": ModelScheduler}
     package = types.ModuleType("comfy")
