@@ -45,9 +45,12 @@ class Models:
 def _check_ideogram46(patcher, path: str) -> None:
     """A ComfyUI from before Ideogram 4.6 (Comfy-Org/ComfyUI#18322) loads a 4.6 file as Ideogram 4:
     its reference-image weights dropped and its latents scaled with Ideogram 4's statistics, so a
-    run would train on wrongly scaled latents without an error."""
+    run would train on wrongly scaled latents without an error. 4.6 is published as safetensors only,
+    so other formats (an Ideogram 4 .pt state dict) aren't read."""
     dm = patcher.model.diffusion_model
     if type(dm).__name__ != "Ideogram4Transformer2DModel" or hasattr(dm, "ref_latent_proj"):
+        return
+    if not path.lower().endswith((".safetensors", ".sft")):
         return
     from safetensors import safe_open
 

@@ -33,6 +33,12 @@ def test_ideogram4_file_loads(tmp_path):
     _check_ideogram46(Patcher(Ideogram4Transformer2DModel()), _file(tmp_path, ["input_proj.weight"]))
 
 
+def test_ideogram4_pt_file_loads(tmp_path):  # ComfyUI also loads .pt state dicts, which safetensors can't open
+    path = tmp_path / "m.pt"
+    torch.save({"input_proj.weight": torch.zeros(1)}, path)
+    _check_ideogram46(Patcher(Ideogram4Transformer2DModel()), str(path))
+
+
 def test_comfyui_with_46_loads_it(tmp_path):
     dm = Ideogram4Transformer2DModel()
     dm.ref_latent_proj = None  # ComfyUI with 4.6 has the attribute (None on a 4.0 file)
