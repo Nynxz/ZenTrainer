@@ -87,11 +87,13 @@ def is_json_caption(text: str) -> bool:
 
 
 def with_trigger(text: str, trigger: str) -> str:
-    """A JSON caption with the trigger word in it, at the start of short_description (where a
-    plain caption has it in front), unless it's already somewhere in the caption."""
+    """A JSON caption with the trigger word in it, at the start of its summary (where a plain
+    caption has it in front), unless it's already somewhere in the caption. The summary is Fibo's
+    short_description, or Ideogram's high_level_description in an Ideogram caption."""
     obj = json.loads(text)
     if trigger.lower() in text.lower():
         return text
-    desc = str(obj.get("short_description") or "").strip()
-    obj["short_description"] = f"{trigger}, {desc}" if desc else trigger
-    return compact({"short_description": obj.pop("short_description"), **obj})
+    key = "high_level_description" if "high_level_description" in obj else "short_description"
+    desc = str(obj.get(key) or "").strip()
+    obj[key] = f"{trigger}, {desc}" if desc else trigger
+    return compact({key: obj.pop(key), **obj})
