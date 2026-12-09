@@ -1,0 +1,47 @@
+{
+  "families": ["ideogram"],
+  "status": "recipe",
+  "summary": "Ideogram 4.6 Dev with Ideogram's own LoRA recipe (rank 256, 1e-5 constant, logit-normal noise levels), over Ostris's training adapter, sampled as Ideogram does: 12 steps, no guidance.",
+  "sources": [
+    {"label": "Ideogram's LoRA training recipe (examples/lora_training)", "url": "https://github.com/ideogram-oss/ideogram4.6/tree/main/examples/lora_training"},
+    {"label": "Ideogram's sampler preset V4_6_TURBO_12 (sampler_configs.py)", "url": "https://github.com/ideogram-oss/ideogram4.6/blob/main/src/ideogram4/sampler_configs.py"},
+    {"label": "Ideogram 4.6 in ComfyUI (PR 18322)", "url": "https://github.com/Comfy-Org/ComfyUI/pull/18322"},
+    {"label": "Ideogram 4.6 Dev for ComfyUI", "url": "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy"},
+    {"label": "Ostris's Ideogram 4.6 training adapter", "url": "https://huggingface.co/ostris/ideogram_4_training_adapter"}
+  ],
+  "train": {
+    "dataset": {"resolution": 1024, "caption_dropout": 0.1},
+    "network": {
+      "rank": 256,
+      "alpha": 256,
+      "training_adapter": "training_adapters/ideogram46_training_adapter_v1.safetensors"
+    },
+    "optim": {
+      "optimizer": "AdamW",
+      "learning_rate": 0.00001,
+      "lr_scheduler": "constant",
+      "warmup_steps": 0,
+      "weight_decay": 0.0
+    },
+    "objective": {"timesteps": "logit_normal", "logit_mean": 1.0, "logit_std": 1.0, "shift": 1.0}
+  },
+  "samples": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 12,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "sigmas": [0.9999, 0.9911, 0.9775, 0.9575, 0.9286, 0.888, 0.8315, 0.7546, 0.6519, 0.5197, 0.3589, 0.1802, 0.0],
+    "negative": ""
+  },
+  "notes": [
+    "Needs ComfyUI 0.48 or newer (Ideogram 4.6 support, PR 18322): an older one loads the file as Ideogram 4, with the wrong latent scaling, and the run stops at load.",
+    "Ideogram 4.6 is distilled to sample in 12 steps without guidance. Ostris's training adapter (Training only) keeps the LoRA from spending itself undoing that: on while training, never in samples or the saved LoRA. It's Ostris's addition, not Ideogram's: they train without it and sample their LoRAs with guidance 3 in 48 steps. On one GPU it matters: the same 800-step run (rank 32, 1e-4, 37 photos) without it had garbled text and mangled hands at 12 steps by step 400; with it, samples stayed as clean as the model's own.",
+    "Samples use Ideogram's own 12-step schedule (preset V4_6_TURBO_12: logit-normal, mu 1.25, std 2.25, shifted for resolution), worked out for 1024×1024; ComfyUI's Ideogram 4 Scheduler gives the same sigmas with mu 0.903, std 2.25. Sampling another size, that node with the size's own values is closer.",
+    "Ideogram's recipe as published: rank and alpha 256 (suited to large changes such as a whole-image restyle; lower ranks suit narrower concepts), 1e-5 constant with no warmup, AdamW with beta2 0.95 and epsilon 1e-15 and no weight decay, logit-normal noise levels (mean 1, std 1), caption dropout 0.1, an fp32 LoRA on a bf16 model.",
+    "Their 1e-5 is for 48 images a step (8 GPUs × 6) over 2500 steps, compared every 500. On one GPU it moves far slower per step: use gradient accumulation, or expect to need more steps.",
+    "They also keep an EMA of the LoRA (decay 0.999) beside the raw one; early on the raw weights are ahead.",
+    "Captions: text-to-image trains best on captions in Ideogram's JSON prompt schema (see their prompting guide). Edit pairs can share one plain instruction.",
+    "The weights are under Ideogram's non-commercial license, and the Hugging Face repo asks you to accept it before downloading."
+  ]
+}

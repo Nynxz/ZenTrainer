@@ -16,7 +16,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 COMFYUI = Path(os.environ.get("ZT_COMFYUI") or ROOT / "comfyui")
-FAMILIES = ["moss", "krea2", "fibo2", "flux3", "h3", "h3image", "anima", "flux2", "ideogram4"]  # smoke.py's FAMILIES
+FAMILIES = ["moss", "krea2", "fibo2", "flux3", "h3", "h3image", "anima", "flux2", "ideogram4", "ideogram46"]  # smoke.py's FAMILIES
+# families only a newer ComfyUI has, by the class its latent_formats.py gains for them
+NEEDS = {"ideogram46": "class Ideogram46("}
 
 
 def _python() -> str:
@@ -33,6 +35,8 @@ pytestmark = pytest.mark.skipif(not (COMFYUI / "comfy" / "sd.py").is_file(), rea
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_trains_samples_saves_and_resumes(family, tmp_path):
+    if family in NEEDS and NEEDS[family] not in (COMFYUI / "comfy" / "latent_formats.py").read_text(encoding="utf-8"):
+        pytest.skip(f"{family}: this ComfyUI doesn't have it yet")
     r = subprocess.run([_python(), str(Path(__file__).with_name("smoke.py")), family, str(COMFYUI), str(tmp_path)],
                        capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-4000:]

@@ -1,0 +1,40 @@
+"""A ComfyUI without Ideogram 4.6 loads a 4.6 file as Ideogram 4 (wrong latent scaling): the run
+stops at load with a message instead of training on it."""
+
+import pytest
+import torch
+from safetensors.torch import save_file
+
+from zentrainer.harness.models import _check_ideogram46
+
+
+class Ideogram4Transformer2DModel(torch.nn.Module):  # named as ComfyUI's, which is what the check reads
+    pass
+
+
+class Patcher:
+    def __init__(self, dm):
+        self.model = type("M", (), {"diffusion_model": dm})()
+
+
+def _file(tmp_path, keys):
+    path = tmp_path / "m.safetensors"
+    save_file({k: torch.zeros(1) for k in keys}, str(path))
+    return str(path)
+
+
+def test_46_file_on_a_comfyui_without_46_stops(tmp_path):
+    path = _file(tmp_path, ["input_proj.weight", "ref_latent_proj.weight"])
+    with pytest.raises(RuntimeError, match="Ideogram 4.6"):
+        _check_ideogram46(Patcher(Ideogram4Transformer2DModel()), path)
+
+
+def test_ideogram4_file_loads(tmp_path):
+    _check_ideogram46(Patcher(Ideogram4Transformer2DModel()), _file(tmp_path, ["input_proj.weight"]))
+
+
+def test_comfyui_with_46_loads_it(tmp_path):
+    dm = Ideogram4Transformer2DModel()
+    dm.ref_latent_proj = None  # ComfyUI with 4.6 has the attribute (None on a 4.0 file)
+    _check_ideogram46(Patcher(dm), _file(tmp_path, ["ref_latent_proj.weight"]))
+

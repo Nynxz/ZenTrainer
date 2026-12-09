@@ -121,7 +121,7 @@ def flux2():
                              default_ref_method="index", ref_index_scale=10.0, operations=ops), 64, (128, 16))
 
 
-def ideogram4():
+def ideogram4(**refs):
     import comfy.supported_models
     from comfy.ldm.ideogram4.model import Ideogram4Transformer2DModel
 
@@ -131,13 +131,18 @@ def ideogram4():
     tiny = {"num_attention_heads": 2, "attention_head_dim": 128, "intermediate_size": 256, "adaln_dim": 64,
             "llm_features_dim": 128}
     comfy.supported_models.Ideogram4.unet_extra_config.update(tiny)
-    return lambda ops: Ideogram4Transformer2DModel(num_layers=2, operations=ops, **tiny), 128, (128, 16)
+    return lambda ops: Ideogram4Transformer2DModel(num_layers=2, operations=ops, **tiny, **refs), 128, (128, 16)
+
+
+def ideogram46():
+    # Ideogram 4 with reference-image weights, which ComfyUI detects as 4.6 (its own latent format)
+    return ideogram4(ref_in_channels=512)
 
 
 # each: (the model at a tiny size, from ComfyUI's operations), its text width, its VAE's (latent
 # channels, downscale), and optionally the file's metadata
 FAMILIES = {"moss": moss, "krea2": krea2, "fibo2": fibo2, "flux3": flux3, "h3": h3, "h3image": h3image, "anima": anima,
-            "flux2": flux2, "ideogram4": ideogram4}
+            "flux2": flux2, "ideogram4": ideogram4, "ideogram46": ideogram46}
 
 
 class Clip:
