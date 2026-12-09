@@ -2102,7 +2102,7 @@ class Trainer:
         steps = len(sa.sigmas) - 1 if sa.sigmas else int(sa.steps)
         sigmas = (torch.tensor(sa.sigmas, dtype=torch.float32) if sa.sigmas
                   else node_sigmas(sa.scheduler, sa.scheduler_options, steps, res, res))
-        scheduler = sa.scheduler if sigmas is None or sa.sigmas else "simple"  # KSampler checks the name even with sigmas
+        scheduler = sa.scheduler if sigmas is None else "simple"  # KSampler checks the name even with sigmas
 
         vae = self.models.vae
         comp = int(vae.spacial_compression_encode())

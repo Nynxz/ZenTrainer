@@ -77,7 +77,9 @@ def problems(spec) -> list[str]:
                                                             *comfy.samplers.SAMPLER_NAMES]))
     schedulers = _listed("schedulers", lambda: comfy.samplers.SCHEDULER_HANDLERS)
     out.append(_one_of("samples.sampler", s.sampler, samplers, "sampler"))
-    if not s.sigmas and s.scheduler in (_listed("nodes", lambda: nodes.NODE_CLASS_MAPPINGS) or ()):
+    if s.sigmas:  # custom sigmas replace the scheduler: renders give KSampler "simple" with them
+        pass
+    elif s.scheduler in (_listed("nodes", lambda: nodes.NODE_CLASS_MAPPINGS) or ()):
         out.append(_scheduler_node(s))  # a scheduler node (Ideogram4Scheduler)
     else:
         out.append(_one_of("samples.scheduler", s.scheduler, schedulers, "scheduler"))

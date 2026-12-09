@@ -508,6 +508,7 @@ def test_preserve_prior_spec_validation_and_independent_latent_dop(monkeypatch):
 
 def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeypatch):
     import contextlib
+    import dataclasses
     import sys
     import types
     from zentrainer.harness import trainer as tr_mod
@@ -547,13 +548,16 @@ def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeyp
     sample_mod.fix_empty_latent_channels = lambda p, lat: lat
     sample_mod.prepare_noise = lambda lat, seed: torch.zeros_like(lat)
 
+    schedules = []
+
     def fake_sample(patcher, noise, steps, cfg, sampler, scheduler, pos, neg, lat, **kw):
         events.append(("sample", patcher.tag, steps, cfg))
+        schedules.append((scheduler, kw["sigmas"]))
         return torch.ones_like(lat)
 
     sample_mod.sample = fake_sample
     samplers_mod = types.ModuleType("comfy.samplers")
-    samplers_mod.SCHEDULER_NAMES = [s.samples.scheduler]
+    samplers_mod.SCHEDULER_HANDLERS = {s.samples.scheduler: None}
     comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod
@@ -594,6 +598,28 @@ def test_build_prior_latents_uses_alt_sample_model_and_unloads(tmp_path, monkeyp
     tr._build_prior_latents()
     assert len(tr._prior_latents["woman"]) == 2
     assert events == []
+
+    # On a scheduler node they render again, with the node's sigmas for the prior's size
+    class SizeScheduler:
+        RETURN_TYPES = ("SIGMAS",)
+        FUNCTION = "run"
+
+        @classmethod
+        def INPUT_TYPES(cls):
+            return {"required": {"steps": ("INT",), "width": ("INT",), "height": ("INT",), "mu": ("FLOAT",)}}
+
+        def run(self, steps, width, height, mu):
+            return (torch.full((steps + 1,), width * mu),)
+
+    nodes_mod = types.ModuleType("nodes")
+    nodes_mod.NODE_CLASS_MAPPINGS = {"SizeScheduler": SizeScheduler}
+    monkeypatch.setitem(sys.modules, "nodes", nodes_mod)
+    tr.spec = dataclasses.replace(s, samples=dataclasses.replace(s.samples, scheduler="SizeScheduler",
+                                                                 scheduler_options={"mu": 0.5}))
+    schedules.clear()
+    tr._prior_latents = {}
+    tr._build_prior_latents()
+    assert schedules and all(name == "simple" and sigmas.tolist() == [256.0] * 9 for name, sigmas in schedules)
 
 
 def test_face_id_margin_gates_gradient_above_target():
@@ -974,7 +1000,7 @@ def test_build_prior_latents_applies_turbo_lora_and_dedupes_classes(tmp_path, mo
     sample_mod.prepare_noise = lambda lat, seed: torch.zeros_like(lat)
     sample_mod.sample = lambda p, *a, **kw: (events.append(("sample", p.tag)), torch.ones_like(a[7]))[1]
     samplers_mod = types.ModuleType("comfy.samplers")
-    samplers_mod.SCHEDULER_NAMES = [s.samples.scheduler]
+    samplers_mod.SCHEDULER_HANDLERS = {s.samples.scheduler: None}
     comfy_mod.samplers = samplers_mod
     comfy_mod.model_management = mm_mod
     comfy_mod.sd = sd_mod

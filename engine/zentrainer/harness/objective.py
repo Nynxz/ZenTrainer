@@ -15,6 +15,7 @@ per-sample weight, which matters most at low noise.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 import torch
@@ -147,7 +148,7 @@ def node_sigmas(name: str, options: dict, steps: int, width: int, height: int) -
     one of KSampler's schedulers."""
     import comfy.samplers
 
-    if name in comfy.samplers.SCHEDULER_NAMES:
+    if name in comfy.samplers.SCHEDULER_HANDLERS:  # extensions add theirs here, after SCHEDULER_NAMES is made
         return None
     import nodes
 
@@ -165,8 +166,17 @@ def node_sigmas(name: str, options: dict, steps: int, width: int, height: int) -
     known = (required | set(inputs.get("optional", {}))) - SIZE_INPUTS  # the size comes from each sample
     if unknown := sorted(set(options) - known):
         raise ValueError(f"samples.scheduler_options: {name} takes no {', '.join(unknown)} there")
+    declared = {**inputs.get("required", {}), **inputs.get("optional", {})}
+    for key, value in options.items():
+        limits = declared[key][1] if len(declared[key]) > 1 and isinstance(declared[key][1], dict) else {}
+        lo, hi = limits.get("min", -math.inf), limits.get("max", math.inf)
+        if not lo <= value <= hi:
+            raise ValueError(f"samples.scheduler_options: {name}'s {key} goes from {lo:g} to {hi:g}, not {value:g}")
     out = getattr(cls(), cls.FUNCTION)(steps=steps, width=width, height=height, **options)
-    return getattr(out, "result", out)[0].float().cpu()
+    sigmas = getattr(out, "result", out)[0].float().cpu()
+    if not torch.isfinite(sigmas).all():
+        raise ValueError(f"samples.scheduler {name} gives no usable sigmas with samples.scheduler_options {options}")
+    return sigmas
 
 
 def sigmas_for(model_sampling, percents: torch.Tensor, shift: float = 0.0,

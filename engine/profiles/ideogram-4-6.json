@@ -32,6 +32,7 @@
     "cfg": 1.0,
     "sampler": "euler",
     "scheduler": "Ideogram4Scheduler",
+    "sigmas": [],
     "scheduler_options": {"mu": 1.25, "std": 2.25, "alpha": 0.25},
     "negative": ""
   },

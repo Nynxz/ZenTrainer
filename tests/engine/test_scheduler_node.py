@@ -17,11 +17,11 @@ class SizeScheduler:  # like Ideogram4Scheduler: steps, width and height, plus i
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {"steps": ("INT",), "width": ("INT",), "height": ("INT",), "mu": ("FLOAT",)},
-                "optional": {"alpha": ("FLOAT",)}}
+        return {"required": {"steps": ("INT",), "width": ("INT",), "height": ("INT",), "mu": ("FLOAT", {"min": -2.0})},
+                "optional": {"alpha": ("FLOAT", {"min": 0.0, "max": 1.0})}}
 
     def run(self, steps, width, height, mu, alpha=0.5):
-        return (torch.linspace(1, 0, steps + 1) * (width * height / 1024**2) ** alpha + mu,)
+        return (torch.linspace(1, 0, steps + 1) * (width * height / 1024**2) ** alpha + torch.tensor(mu + 1).log(),)
 
 
 class ModelScheduler:  # like BasicScheduler: needs the model, which ZenTrainer doesn't pass
@@ -36,7 +36,7 @@ class ModelScheduler:  # like BasicScheduler: needs the model, which ZenTrainer 
 @pytest.fixture(autouse=True)
 def comfy(monkeypatch):
     samplers = types.ModuleType("comfy.samplers")
-    samplers.SCHEDULER_NAMES = ["normal", "simple"]
+    samplers.SCHEDULER_HANDLERS = {"normal": None, "simple": None}
     nodes = types.ModuleType("nodes")
     nodes.NODE_CLASS_MAPPINGS = {"SizeScheduler": SizeScheduler, "ModelScheduler": ModelScheduler}
     package = types.ModuleType("comfy")
@@ -62,6 +62,8 @@ def test_a_node_makes_each_sizes_own_sigmas():
     ("SizeScheduler", {}, "needs samples.scheduler_options: mu"),
     ("SizeScheduler", {"mu": 1.0, "beta": 2.0}, "takes no beta"),
     ("SizeScheduler", {"mu": 1.0, "width": 512}, "takes no width"),  # each sample's size is its own
+    ("SizeScheduler", {"mu": 1.0, "alpha": 2.0}, "alpha goes from 0 to 1, not 2"),
+    ("SizeScheduler", {"mu": -1.0}, "gives no usable sigmas"),  # infinite, though within the node's range
 ])
 def test_a_node_it_cant_use_says_why(name, options, says):
     with pytest.raises(ValueError, match=says):
