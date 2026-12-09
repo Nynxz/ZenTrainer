@@ -138,6 +138,7 @@ export interface SpecFields {
     cfg: number
     sampler: string
     scheduler: string
+    scheduler_options: Record<string, number>
     sigmas: number[]
     seed: number
     baseline: boolean

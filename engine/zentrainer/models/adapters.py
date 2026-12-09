@@ -79,6 +79,10 @@ CURATED = [
     Adapter("ostris-krea2-turbo", "Ostris Krea 2 Turbo adapter", "ostris/krea2_turbo_training_adapter",
             "krea2_turbo_training_adapter_v1.safetensors", ["krea-2"],
             "Train on Krea 2 Turbo without breaking its few-step sampling.", size=228587504),
+    Adapter("ostris-ideogram46-v1", "Ostris Ideogram 4.6 adapter v1", "ostris/ideogram_4_training_adapter",
+            "ideogram46_training_adapter_v1.safetensors", ["ideogram"],
+            "Train on Ideogram 4.6, which is distilled to 12 steps without guidance, without breaking that.",
+            size=211733776, suggest=True),
     Adapter("nynxz-nk2e-v03", "NK2E v0.3 edit base (Krea 2)", "nynxz/NK2E", "comfy/v0.3/NK2E-v0.3.safetensors",
             ["krea-2"], "Nynxz's in-context edit LoRA: train a specialist edit (Edit training on) on top of it, "
             "then use both together.", size=385418784, kind="base"),

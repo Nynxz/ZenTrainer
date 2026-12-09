@@ -377,7 +377,11 @@ class SampleSpec:
     steps: int = setting(20, "Sampling steps.", ge=1)
     cfg: float = setting(5.0, "CFG scale.", ge=0)
     sampler: str = setting("euler", "ComfyUI's sampler.")
-    scheduler: str = setting("normal", "ComfyUI's scheduler.")
+    scheduler: str = setting("normal", "ComfyUI's scheduler, or a scheduler node that makes sigmas from the steps and "
+                                       "each sample's size (e.g. Ideogram4Scheduler), its other inputs in "
+                                       "scheduler_options.")
+    scheduler_options: dict[str, float] = setting(doc="A scheduler node's other inputs (e.g. Ideogram 4.6's "
+                                                      '{"mu": 1.25, "std": 2.25, "alpha": 0.25}).', factory=dict)
     sigmas: list[float] = setting(doc="Custom sigmas, high to low (e.g. [1.0, 0.94, 0.85, 0.7, 0.5, 0.3, 0.12, 0]), in "
                                       "place of the scheduler and steps (len - 1 steps). [] = the scheduler.",
                                   factory=list)
@@ -579,6 +583,8 @@ class TrainSpec:
             raise SpecError("a text slider needs both ends: slider.positive and slider.negative")
         sa = self.samples
         check_sigmas(sa.sigmas)
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in sa.scheduler_options.values()):
+            raise SpecError('samples.scheduler_options are numbers by input name: {"mu": 1.25, "std": 2.25}')
         if sa.slg_start > sa.slg_end:
             raise SpecError("samples.slg_start is before samples.slg_end")
         for p in sa.prompts:

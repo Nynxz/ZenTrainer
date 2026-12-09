@@ -35,7 +35,7 @@ from .denoiser import Denoiser
 from .memory import attention_override, gradient_checkpointing
 from . import network as network_mod
 from .network import Network
-from .objective import Objective, is_flow, sample_percents, scheduler_sigmas, sigmas_for
+from .objective import Objective, is_flow, node_sigmas, sample_percents, scheduler_sigmas, sigmas_for
 
 _DTYPES = {"bf16": torch.bfloat16, "fp16": torch.float16, "fp32": torch.float32}
 
@@ -2099,8 +2099,10 @@ class Trainer:
         classes = tuple(dict.fromkeys(self._classes()))
         n = int(s.objective.preserve_prior)
         res = int(s.dataset.resolution)
-        sigmas = torch.tensor(sa.sigmas, dtype=torch.float32) if sa.sigmas else None
         steps = len(sa.sigmas) - 1 if sa.sigmas else int(sa.steps)
+        sigmas = (torch.tensor(sa.sigmas, dtype=torch.float32) if sa.sigmas
+                  else node_sigmas(sa.scheduler, sa.scheduler_options, steps, res, res))
+        scheduler = sa.scheduler if sigmas is None else "simple"  # KSampler checks the name even with sigmas
 
         vae = self.models.vae
         comp = int(vae.spacial_compression_encode())
@@ -2115,7 +2117,7 @@ class Trainer:
             s.network.base_lora, s.network.base_strength,
             sa.model_name, sa.model_weight_dtype, sa.turbo_lora, sa.turbo_strength,
             list(classes), res, n, steps, sa.cfg, sa.sampler, sa.scheduler, list(sa.sigmas), s.seed,
-        ]
+        ] + ([sa.scheduler_options] if sa.scheduler_options else [])
         key = hashlib.sha1(json.dumps(key_parts, default=str).encode()).hexdigest()[:20]
         cache_path = self.cache_dir / f"prior_{key}.pt"
         if cache_path.is_file():
@@ -2202,7 +2204,7 @@ class Trainer:
                         with torch.autocast(self.device.type, dtype=self.train_dtype,
                                             enabled=self.train_dtype != torch.float32):
                             sampled = comfy.sample.sample(
-                                patcher, noise, steps, sa.cfg, sa.sampler, sa.scheduler,
+                                patcher, noise, steps, sa.cfg, sa.sampler, scheduler,
                                 pos, neg, lat, sigmas=sigmas, seed=seed, disable_pbar=True,
                             )
                         out[word].append(sampled[0].detach().to("cpu", torch.bfloat16).clone())

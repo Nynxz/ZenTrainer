@@ -22,6 +22,7 @@ from .. import events, paths
 from . import optim
 from .data import checked_encoding, finite
 from .data.streams import first_stream
+from .objective import node_sigmas
 from .quiet import quiet_reloads
 
 # a slider's samples: each prompt at these strengths, one strip (spec.slider; harness/slider.py)
@@ -195,6 +196,8 @@ class Samples(Callback):
 
     def on_start(self, t):
         s = t.spec.samples
+        if not s.sigmas:  # a scheduler node that's missing or can't be used stops the run now, not at the first sample
+            node_sigmas(s.scheduler, s.scheduler_options, s.steps, s.width, s.height)
         if s.turbo_lora and s.turbo_strength and t.spec.output.keep.startswith("likeness"):
             logging.warning("[ZenTrainer] checkpoints are kept by likeness, scored on samples that ride on %s: "
                             "few-step turbo renders, not the LoRA alone (its strength 0 scores without it)", s.turbo_lora)
@@ -218,6 +221,8 @@ class Samples(Callback):
                  s.slg_end, s.lora_strength if t.spec.network.init_from else None, it.control]
         if s.sigmas:  # only then: baselines kept before custom sigmas existed still match
             parts.append(s.sigmas)
+        if s.scheduler_options:
+            parts.append(s.scheduler_options)
         # samples render with these on, so they make another baseline (added only when set, as sigmas)
         if t.spec.network.base_lora:
             parts.append(["base", t.spec.network.base_lora, t.spec.network.base_strength])
@@ -633,12 +638,17 @@ class Samples(Callback):
                     def cb(step, x0, _x, total, _i=i):
                         progress(_i, step + 1, total, x0)
 
-                    def draw(m, _i=i):
+                    # a scheduler node's sigmas fit this sample's own size
+                    own = sigmas if sigmas is not None else node_sigmas(s.scheduler, s.scheduler_options, steps,
+                                                                         it.width, it.height)
+                    scheduler = s.scheduler if own is None else "simple"  # KSampler checks the name even with sigmas
+
+                    def draw(m, _i=i, _sigmas=own, _scheduler=scheduler):
                         # as in training: bypass adapters keep their own (fp32) weights beside the
                         # model's bf16 activations, and only autocast reconciles the two
                         with torch.autocast(t.device.type, dtype=t.train_dtype, enabled=t.train_dtype != torch.float32):
-                            o = comfy.sample.sample(m, noise, steps, s.cfg, s.sampler, s.scheduler, pos, neg, latent,
-                                                    sigmas=sigmas, seed=it.seed, disable_pbar=True, callback=cb)
+                            o = comfy.sample.sample(m, noise, steps, s.cfg, s.sampler, _scheduler, pos, neg, latent,
+                                                    sigmas=_sigmas, seed=it.seed, disable_pbar=True, callback=cb)
                         img = vae.decode(first_stream(o))
                         if not finite(img):
                             logging.warning("[ZenTrainer] sample %d came out NaN/inf (black)", _i)
@@ -679,6 +689,8 @@ class Samples(Callback):
                                    seed=self.items[i].seed, frames=self.items[i].frames, base=base,
                                    sampling={"sampler": s.sampler, "scheduler": "custom" if s.sigmas else s.scheduler,
                                              "steps": steps, "cfg": s.cfg, **({"sigmas": list(s.sigmas)} if s.sigmas else {}),
+                                             **({"scheduler_options": s.scheduler_options}
+                                                if s.scheduler_options and not s.sigmas else {}),
                                              **({"turbo_strength": s.turbo_strength} if s.turbo_lora else {})})
                     # recorded as each one lands, so the UI swaps that tile now, not after the pass
                     rows.append(row)

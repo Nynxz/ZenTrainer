@@ -28,6 +28,18 @@ def _one_of(field: str, value: str | None, options, what: str) -> str | None:
     return f"{field}: no {what} {value!r} here" + (f"; did you mean {near!r}?" if near else "")
 
 
+def _scheduler_node(s) -> str | None:
+    """samples.scheduler naming one of ComfyUI's scheduler nodes: one ZenTrainer can use, with the
+    inputs samples.scheduler_options gives it."""
+    from ..harness.objective import node_sigmas
+
+    try:
+        node_sigmas(s.scheduler, s.scheduler_options, s.steps, s.width, s.height)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
 def problems(spec) -> list[str]:
     """Each problem with a TrainSpec on this install (an empty list when there's none)."""
     import comfy.samplers
@@ -64,8 +76,15 @@ def problems(spec) -> list[str]:
     samplers = _listed("samplers", lambda: dict.fromkeys([*comfy.samplers.KSampler.SAMPLERS,
                                                             *comfy.samplers.SAMPLER_NAMES]))
     schedulers = _listed("schedulers", lambda: comfy.samplers.SCHEDULER_HANDLERS)
+    # samples go through KSampler, which takes only its own list and swaps other names for its first
+    ksampler_schedulers = _listed("KSampler's schedulers", lambda: comfy.samplers.KSampler.SCHEDULERS)
     out.append(_one_of("samples.sampler", s.sampler, samplers, "sampler"))
-    out.append(_one_of("samples.scheduler", s.scheduler, schedulers, "scheduler"))
+    if s.sigmas:  # custom sigmas replace the scheduler: renders give KSampler "simple" with them
+        pass
+    elif s.scheduler in (_listed("nodes", lambda: nodes.NODE_CLASS_MAPPINGS) or ()):
+        out.append(_scheduler_node(s))  # a scheduler node (Ideogram4Scheduler)
+    else:
+        out.append(_one_of("samples.scheduler", s.scheduler, ksampler_schedulers, "scheduler"))
     if spec.objective.timesteps == "scheduler":
         out.append(_one_of("objective.timestep_scheduler", spec.objective.timestep_scheduler, schedulers, "scheduler"))
     for field, folder in (("dataset.folder", spec.dataset.folder), ("validation.dataset", spec.validation.dataset)):

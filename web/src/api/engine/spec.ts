@@ -185,7 +185,9 @@ export interface TrainSpec {
     steps: number
     cfg: number
     sampler: string
+    /** one of ComfyUI's schedulers, or a scheduler node (e.g. Ideogram4Scheduler) with its other inputs in scheduler_options */
     scheduler: string
+    scheduler_options?: Record<string, number>
     /** custom sigmas, high to low, in place of the scheduler and steps; [] = the scheduler */
     sigmas?: number[]
     seed: number

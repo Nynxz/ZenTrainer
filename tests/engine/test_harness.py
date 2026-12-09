@@ -816,6 +816,11 @@ def test_trigger_word_like_ai_toolkit():
     assert apply_trigger("a woman smiling", "ohwx", False) == "a woman smiling"
     assert apply_trigger("", "ohwx", True) == "ohwx"
     assert apply_trigger("[trigger], a cat", "", True) == "a cat"  # no trigger set: placeholder removed
+    # JSON captions get it at the start of their summary and stay JSON: Fibo's, and Ideogram's
+    fibo = apply_trigger('{"short_description":"a woman","objects":[]}', "ohwx", True)
+    assert fibo == '{"short_description":"ohwx, a woman","objects":[]}'
+    ideogram = apply_trigger('{"high_level_description":"a woman","compositional_deconstruction":{}}', "ohwx", True)
+    assert ideogram == '{"high_level_description":"ohwx, a woman","compositional_deconstruction":{}}'
 
 
 def test_folder_triggers_give_each_class_its_own_word(tmp_path):

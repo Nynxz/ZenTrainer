@@ -988,8 +988,13 @@
         },
         "scheduler": {
           "type": "string",
-          "description": "ComfyUI's scheduler.",
+          "description": "ComfyUI's scheduler, or a scheduler node that makes sigmas from the steps and each sample's size (e.g. Ideogram4Scheduler), its other inputs in scheduler_options.",
           "default": "normal"
+        },
+        "scheduler_options": {
+          "type": "object",
+          "description": "A scheduler node's other inputs (e.g. Ideogram 4.6's {\"mu\": 1.25, \"std\": 2.25, \"alpha\": 0.25}).",
+          "default": {}
         },
         "sigmas": {
           "type": "array",

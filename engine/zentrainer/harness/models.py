@@ -42,6 +42,24 @@ class Models:
             self._clip = None
 
 
+def _check_ideogram46(patcher, path: str) -> None:
+    """A ComfyUI from before Ideogram 4.6 (Comfy-Org/ComfyUI#18322) loads a 4.6 file as Ideogram 4:
+    its reference-image weights dropped and its latents scaled with Ideogram 4's statistics, so a
+    run would train on wrongly scaled latents without an error. 4.6 is published as safetensors only,
+    so other formats (an Ideogram 4 .pt state dict) aren't read."""
+    dm = patcher.model.diffusion_model
+    if type(dm).__name__ != "Ideogram4Transformer2DModel" or hasattr(dm, "ref_latent_proj"):
+        return
+    if not path.lower().endswith((".safetensors", ".sft")):
+        return
+    from safetensors import safe_open
+
+    with safe_open(path, framework="pt") as f:
+        if any(k.endswith("ref_latent_proj.weight") for k in f.keys()):
+            raise RuntimeError("This is an Ideogram 4.6 model, which this ComfyUI loads as Ideogram 4 (wrong latent "
+                               "scaling). Update ComfyUI to a version with Ideogram 4.6 support, then start the run again.")
+
+
 _WEIGHT_DTYPES = {"fp8_e4m3fn": "float8_e4m3fn", "fp8_e4m3fn_fast": "float8_e4m3fn", "fp8_e5m2": "float8_e5m2"}
 
 
@@ -77,6 +95,7 @@ def load(spec: ModelSpec) -> Models:
             opts["fp8_optimizations"] = True
     path = folder_paths.get_full_path_or_raise("diffusion_models", spec.unet_name)
     patcher = comfy.sd.load_diffusion_model(path, model_options=opts, disable_dynamic=True)
+    _check_ideogram46(patcher, path)
     vae = nodes.VAELoader().load_vae(spec.vae_name)[0]
     audio_vae = nodes.VAELoader().load_vae(spec.audio_vae_name)[0] if spec.audio_vae_name else None
     return Models(patcher, None, vae, lambda: nodes.CLIPLoader().load_clip(spec.clip_name, spec.clip_type)[0], audio_vae)

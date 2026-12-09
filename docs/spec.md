@@ -205,7 +205,8 @@ Sample pictures (or clips) during the run: what, how often, and how they're made
 | `samples.steps` | `20` | whole number, >= 1 | Sampling steps. |
 | `samples.cfg` | `5.0` | number, >= 0 | CFG scale. |
 | `samples.sampler` | `"euler"` | text | ComfyUI's sampler. |
-| `samples.scheduler` | `"normal"` | text | ComfyUI's scheduler. |
+| `samples.scheduler` | `"normal"` | text | ComfyUI's scheduler, or a scheduler node that makes sigmas from the steps and each sample's size (e.g. Ideogram4Scheduler), its other inputs in scheduler_options. |
+| `samples.scheduler_options` | `{}` | object | A scheduler node's other inputs (e.g. Ideogram 4.6's {"mu": 1.25, "std": 2.25, "alpha": 0.25}). |
 | `samples.sigmas` | `[]` | list of number | Custom sigmas, high to low (e.g. [1.0, 0.94, 0.85, 0.7, 0.5, 0.3, 0.12, 0]), in place of the scheduler and steps (len - 1 steps). [] = the scheduler. |
 | `samples.seed` | `42` | whole number, >= 0 | The first sample's seed; each next prompt the next one. |
 | `samples.baseline` | `true` | true/false | Render the prompts once before training: the base model's look, to compare against. |

@@ -1,8 +1,8 @@
 {
   "comfyui": {
     "repo": "https://github.com/comfyanonymous/ComfyUI.git",
-    "ref": "989d93d0d968e704c589ce0146bb18c77f6b50cc",
-    "describe": "v0.45.0"
+    "ref": "96489a738aa2b10cf8505d63348543d5d9e0595a",
+    "describe": "v0.48.0"
   },
   "python": "3.12",
   "torch": {
