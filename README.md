@@ -81,6 +81,10 @@ txt2img with your LoRAs. Turn them on in Settings → Experimental pages. → [W
 `ComfyUI/custom_nodes/`), restart ComfyUI and click the lotus, or open `/zentrainer/` on its port.
 Needs ComfyUI 0.41 or newer. Extra optimizers: `pip install -r requirements-optional.txt`.
 
+The Registry package includes the web app. A clone downloads it on first open, including on
+Windows Portable. If Git fails, ZenTrainer tries GitHub directly over HTTPS. No uv or Node.js
+is needed. If both fail, look for `[ZenTrainer]` in the ComfyUI console and reload the page to retry.
+
 **With its own pinned ComfyUI**: training stays apart from your main install, so updating it or its
 custom nodes can't break a run. It reads your models where they are.
 
