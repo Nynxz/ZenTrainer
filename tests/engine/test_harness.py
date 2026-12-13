@@ -299,6 +299,117 @@ def test_themes_later_source_wins_and_css_refs_inline(tmp_path):
     assert theme_css("nynxz", [BUNDLED]) is None and theme_css("no-such-theme", [BUNDLED]) is None
 
 
+def test_theme_font_only_serves_the_winning_packs_woff2(tmp_path, monkeypatch):
+    from zentrainer.server import themes
+
+    font = (themes.BUNDLED / "red-belly" / "Saira-latin.woff2").read_bytes()
+    pack = tmp_path / "mine"
+    pack.mkdir()
+    (pack / "theme.json").write_text('{"id": "red-belly"}')
+    dirs = [themes.BUNDLED, tmp_path]
+    assert themes.theme_font("red-belly", "Saira-latin.woff2", dirs) is None
+    assert themes.theme_font("unknown", "Saira-latin.woff2", dirs) is None
+    (tmp_path / "outside.woff2").write_bytes(font)
+    (pack / "other.ttf").write_bytes(font)
+    for name in ("../outside.woff2", r"..\outside.woff2", "other.ttf", "theme.json"):
+        assert themes.theme_font("red-belly", name, dirs) is None
+
+    path = pack / "mine.woff2"
+    for bad in (b"fake" + font[4:], font[:-1], b"wOF2"):
+        path.write_bytes(bad)
+        assert themes.theme_font("red-belly", path.name, dirs) is None
+    path.write_bytes(font)
+    assert themes.theme_font("red-belly", path.name, dirs) == font
+    monkeypatch.setattr(themes, "MAX_FONT_BYTES", len(font) - 1)
+    assert themes.theme_font("red-belly", path.name, dirs) is None
+
+
+def test_theme_font_rejects_symlinks(tmp_path):
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    pack = tmp_path / "links"
+    pack.mkdir()
+    (pack / "theme.json").write_text('{"id": "links"}')
+    outside = BUNDLED / "red-belly" / "Saira-latin.woff2"
+    inside = pack / "real.woff2"
+    inside.write_bytes(outside.read_bytes())
+    for target in (inside, outside):
+        link = pack / (target.stem + "-link.woff2")
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("this machine can't make symlinks")
+        assert theme_font("links", link.name, [tmp_path]) is None
+
+
+def test_theme_font_rejects_a_linked_pack(tmp_path):
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    try:
+        (tmp_path / "linked").symlink_to(BUNDLED / "red-belly", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine can't link directories")
+    assert theme_font("red-belly", "Saira-latin.woff2", [tmp_path]) is None
+
+
+def test_theme_font_opens_relative_to_the_pack(monkeypatch):
+    import os
+
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    if os.name == "nt":
+        pytest.skip("Windows has no directory-relative open")
+    original = os.open
+    pack = BUNDLED / "red-belly"
+    checked = []
+
+    def track(path, flags, **kwargs):
+        if path == pack:
+            assert flags & os.O_DIRECTORY and flags & os.O_NOFOLLOW
+        if path == "Saira-latin.woff2":
+            assert flags & os.O_NOFOLLOW
+            assert os.path.samestat(os.fstat(kwargs["dir_fd"]), pack.stat())
+            checked.append(path)
+        return original(path, flags, **kwargs)
+
+    monkeypatch.setattr(os, "open", track)
+    assert theme_font("red-belly", "Saira-latin.woff2", [BUNDLED])
+    assert checked == ["Saira-latin.woff2"]
+
+
+def test_theme_font_route(monkeypatch):
+    import asyncio
+
+    pytest.importorskip("aiohttp")
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from zentrainer.server import themes
+    from zentrainer.server.routes import host
+
+    monkeypatch.setattr(themes, "theme_dirs", lambda: [themes.BUNDLED])
+    app = web.Application()
+    routes = web.RouteTableDef()
+    host.register(types.SimpleNamespace(routes=routes))
+    app.add_routes(routes)
+
+    async def check():
+        async with TestClient(TestServer(app)) as client:
+            base = "/zentrainer/api/themes/red-belly"
+            css = await client.get(base + "/css")
+            url = base + "/fonts/Saira-latin.woff2"
+            assert css.charset == "utf-8" and url in await css.text()
+            response = await client.get(url)
+            assert response.status == 200 and response.content_type == "font/woff2"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert await response.read() == (themes.BUNDLED / "red-belly" / "Saira-latin.woff2").read_bytes()
+            cached = await client.get(url, headers={"If-None-Match": response.headers["ETag"]})
+            assert cached.status == 304
+            assert (await client.get(base + "/fonts/theme.json")).status == 404
+
+    asyncio.run(check())
+
+
 def test_targets_match_by_structure_across_families():
     from zentrainer.harness.network import matches
 

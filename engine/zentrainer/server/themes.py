@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 from pathlib import Path
 
 BUNDLED = Path(__file__).resolve().parents[2] / "themes"
@@ -100,3 +102,50 @@ def theme_css(theme_id: str, dirs: list[Path] | None = None) -> str | None:
     _resolve_css(pack, folder)
     css = pack.get("css")
     return css if isinstance(css, str) and css else None
+
+
+MAX_FONT_BYTES = 5 * 1024 * 1024
+
+
+def _open_font(folder: Path, name: str) -> int:
+    if os.name == "nt":
+        # Windows lacks dir_fd. Reject reparse points and recheck both identities after opening.
+        path = folder / name
+        parent, child = folder.lstat(), path.lstat()
+        if (parent.st_file_attributes | child.st_file_attributes) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError("linked theme folder or font")
+        fd = os.open(path, os.O_RDONLY | os.O_BINARY)
+        try:
+            if not os.path.samestat(parent, folder.lstat()) or not os.path.samestat(child, os.fstat(fd)):
+                raise OSError("theme changed while opening font")
+        except OSError:
+            os.close(fd)
+            raise
+        return fd
+
+    # Keep the pack open so a rename cannot redirect the font lookup.
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def theme_font(theme_id: str, name: str, dirs: list[Path] | None = None) -> bytes | None:
+    """Read a WOFF2 file directly inside the winning pack, without following font symlinks."""
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.woff2", name):
+        return None
+    found = _packs(dirs).get(theme_id)
+    if found is None:
+        return None
+    try:
+        with os.fdopen(_open_font(found[1], name), "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 48 <= info.st_size <= MAX_FONT_BYTES:
+                return None
+            data = f.read(info.st_size + 1)
+    except OSError:
+        return None
+    if len(data) != info.st_size or data[:4] != b"wOF2" or int.from_bytes(data[8:12], "big") != len(data):
+        return None
+    return data
