@@ -342,6 +342,41 @@ def test_theme_font_rejects_symlinks(tmp_path):
         assert theme_font("links", link.name, [tmp_path]) is None
 
 
+def test_theme_font_rejects_a_linked_pack(tmp_path):
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    try:
+        (tmp_path / "linked").symlink_to(BUNDLED / "red-belly", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine can't link directories")
+    assert theme_font("red-belly", "Saira-latin.woff2", [tmp_path]) is None
+
+
+def test_theme_font_opens_relative_to_the_pack(monkeypatch):
+    import os
+
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    if os.name == "nt":
+        pytest.skip("Windows has no directory-relative open")
+    original = os.open
+    pack = BUNDLED / "red-belly"
+    checked = []
+
+    def track(path, flags, **kwargs):
+        if path == pack:
+            assert flags & os.O_DIRECTORY and flags & os.O_NOFOLLOW
+        if path == "Saira-latin.woff2":
+            assert flags & os.O_NOFOLLOW
+            assert os.path.samestat(os.fstat(kwargs["dir_fd"]), pack.stat())
+            checked.append(path)
+        return original(path, flags, **kwargs)
+
+    monkeypatch.setattr(os, "open", track)
+    assert theme_font("red-belly", "Saira-latin.woff2", [BUNDLED])
+    assert checked == ["Saira-latin.woff2"]
+
+
 def test_theme_font_route(monkeypatch):
     import asyncio
 
