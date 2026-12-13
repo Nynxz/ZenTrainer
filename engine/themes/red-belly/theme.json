@@ -6,6 +6,7 @@
     "light",
     "dark"
   ],
+  "css": ["saira.css"],
   "tokens": {
     "dark": {
       "--radius": "5px",
@@ -43,7 +44,8 @@
       "--sidebar-accent": "#1a1210",
       "--sidebar-accent-foreground": "#ebe9e6",
       "--sidebar-border": "#20252b",
-      "--sidebar-ring": "#f25110"
+      "--sidebar-ring": "#f25110",
+      "--font-sans": "'Saira', 'Inter', system-ui, sans-serif"
     },
     "light": {
       "--radius": "5px",
@@ -81,7 +83,8 @@
       "--sidebar-accent": "#e9e1da",
       "--sidebar-accent-foreground": "#1b1614",
       "--sidebar-border": "#ded4cc",
-      "--sidebar-ring": "#b62f0e"
+      "--sidebar-ring": "#b62f0e",
+      "--font-sans": "'Saira', 'Inter', system-ui, sans-serif"
     }
   }
 }
