@@ -3,7 +3,7 @@
 What changed in each ZenTrainer release, newest first. Versions are the ones the ComfyUI Registry
 and Manager show.
 
-## Unreleased
+## 0.5.0 (2026-12-13)
 
 - **Ideogram 4.6.** In the model list, with a profile from Ideogram's LoRA recipe, Ostris's training
   adapter in the adapter picker (keep it on: without it a LoRA breaks 4.6's 12-step sampling), and
