@@ -35,7 +35,8 @@ def register(server) -> None:
         headers = {"ETag": tag, "Cache-Control": "no-cache"}
         if request.headers.get("If-None-Match") == tag:
             return web.Response(status=304, headers=headers)
-        return web.Response(body=raw, content_type=content_type, headers=headers)
+        charset = "utf-8" if isinstance(body, str) else None
+        return web.Response(body=raw, content_type=content_type, charset=charset, headers=headers)
 
     @routes.get("/zentrainer/api/themes")
     async def themes(request):
@@ -54,16 +55,17 @@ def register(server) -> None:
             return web.Response(status=404, text="no CSS for that theme")
         return _revalidated(request, css, "text/css")
 
-    @routes.get("/zentrainer/api/themes/{theme_id}/file/{name}")
-    async def one_theme_file(request):
-        """A file a pack ships (its font). The app's CSP allows same-origin fonts but not `data:` ones,
-        so a pack's @font-face points here."""
-        from ..themes import theme_file
+    @routes.get("/zentrainer/api/themes/{theme_id}/fonts/{name}")
+    async def one_theme_font(request):
+        """Offline mode only allows same-origin fonts, so packs cannot embed them as data URLs."""
+        from ..themes import theme_font
 
-        got = await asyncio.to_thread(theme_file, request.match_info["theme_id"], request.match_info["name"])
-        if got is None:
-            return web.Response(status=404, text="no such file in that theme")
-        return _revalidated(request, got[0], got[1])
+        font = await asyncio.to_thread(theme_font, request.match_info["theme_id"], request.match_info["name"])
+        if font is None:
+            return web.Response(status=404, text="no such font in that theme")
+        response = _revalidated(request, font, "font/woff2")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @routes.get("/zentrainer/api/system/models")
     async def loaded_models(_request):

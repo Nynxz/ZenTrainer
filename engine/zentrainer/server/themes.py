@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 from pathlib import Path
 
 BUNDLED = Path(__file__).resolve().parents[2] / "themes"
@@ -102,32 +104,31 @@ def theme_css(theme_id: str, dirs: list[Path] | None = None) -> str | None:
     return css if isinstance(css, str) and css else None
 
 
-FILE_TYPES = {
-    ".woff2": "font/woff2",
-    ".woff": "font/woff",
-    ".ttf": "font/ttf",
-    ".otf": "font/otf",
-}
+MAX_FONT_BYTES = 5 * 1024 * 1024
 
 
-def theme_file(theme_id: str, name: str, dirs: list[Path] | None = None) -> tuple[bytes, str] | None:
-    """One file a pack ships (its font), by id and bare filename: the bytes and their type, or None
-    when there's no such pack, the name leaves the folder, or it isn't a font. A pack's CSS can only
-    reach same-origin files (the app's CSP forbids `data:` fonts), so fonts are served from here."""
+def theme_font(theme_id: str, name: str, dirs: list[Path] | None = None) -> bytes | None:
+    """Read a WOFF2 file directly inside the winning pack, without following font symlinks."""
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*\.woff2", name):
+        return None
     found = _packs(dirs).get(theme_id)
-    safe = os.path.basename(name)
-    if found is None or not safe or safe != name:
+    if found is None:
         return None
-    folder = found[1].resolve()
-    path = folder / safe
-    mime = FILE_TYPES.get(path.suffix.lower())
-    if mime is None or not path.is_file():
-        return None
+    folder = found[1]
+    path = folder / name
     try:
-        real = path.resolve()
-        # a symlink inside the pack can point elsewhere: only a file that really sits in the pack
-        if real.parent != folder:
+        if not stat.S_ISDIR(folder.lstat().st_mode):
             return None
-        return real.read_bytes(), mime
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or not 48 <= info.st_size <= MAX_FONT_BYTES:
+            return None
+        # Serve the bytes we checked. Reopening by path could serve a different file.
+        with path.open("rb") as f:
+            if not os.path.samestat(info, os.fstat(f.fileno())):
+                return None
+            data = f.read(info.st_size + 1)
     except OSError:
         return None
+    if len(data) != info.st_size or data[:4] != b"wOF2" or int.from_bytes(data[8:12], "big") != len(data):
+        return None
+    return data

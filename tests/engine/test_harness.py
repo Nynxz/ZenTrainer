@@ -299,41 +299,80 @@ def test_themes_later_source_wins_and_css_refs_inline(tmp_path):
     assert theme_css("nynxz", [BUNDLED]) is None and theme_css("no-such-theme", [BUNDLED]) is None
 
 
-def test_theme_files_serve_fonts_and_stay_in_their_folder():
-    # the app's CSP allows same-origin fonts but not `data:` ones, so a pack's font is a file served
-    # by the engine; the name must not climb out of the pack folder
-    from zentrainer.server.themes import BUNDLED, theme_file
+def test_theme_font_only_serves_the_winning_packs_woff2(tmp_path, monkeypatch):
+    from zentrainer.server import themes
 
-    data, mime = theme_file("red-belly", "Saira-latin.woff2", [BUNDLED])
-    assert mime == "font/woff2" and data[:4] == b"wOF2"
-    assert theme_file("red-belly", "../theme.json", [BUNDLED]) is None
-    assert theme_file("red-belly", "theme.json", [BUNDLED]) is None  # only fonts
-    assert theme_file("no-such-theme", "Saira-latin.woff2", [BUNDLED]) is None
-    assert theme_file("red-belly", "missing.woff2", [BUNDLED]) is None
-
-
-def test_theme_files_do_not_follow_a_symlink_out_of_the_pack(tmp_path):
-    # a pack could carry leak.woff2 -> somewhere outside; the bare-name and suffix checks pass, so the
-    # resolved path has to be checked too
-    import os
-
-    from zentrainer.server.themes import theme_file
-
-    pack = tmp_path / "leaky"
+    font = (themes.BUNDLED / "red-belly" / "Saira-latin.woff2").read_bytes()
+    pack = tmp_path / "mine"
     pack.mkdir()
-    (pack / "theme.json").write_text('{"id": "leaky", "name": "Leaky", "tokens": {"dark": {}}}')
-    (pack / "real.woff2").write_bytes(b"wOF2real")
-    outside = tmp_path / "outside.woff2"
-    outside.write_bytes(b"wOF2secret")
-    try:
-        os.symlink(outside, pack / "leak.woff2")
-    except (OSError, NotImplementedError):
-        pytest.skip("this machine can't make symlinks")
+    (pack / "theme.json").write_text('{"id": "red-belly"}')
+    dirs = [themes.BUNDLED, tmp_path]
+    assert themes.theme_font("red-belly", "Saira-latin.woff2", dirs) is None
+    assert themes.theme_font("unknown", "Saira-latin.woff2", dirs) is None
+    (tmp_path / "outside.woff2").write_bytes(font)
+    (pack / "other.ttf").write_bytes(font)
+    for name in ("../outside.woff2", r"..\outside.woff2", "other.ttf", "theme.json"):
+        assert themes.theme_font("red-belly", name, dirs) is None
 
-    assert theme_file("leaky", "leak.woff2", [tmp_path]) is None
-    # a real font in the same pack still serves
-    data, mime = theme_file("leaky", "real.woff2", [tmp_path])
-    assert mime == "font/woff2" and data == b"wOF2real"
+    path = pack / "mine.woff2"
+    for bad in (b"fake" + font[4:], font[:-1], b"wOF2"):
+        path.write_bytes(bad)
+        assert themes.theme_font("red-belly", path.name, dirs) is None
+    path.write_bytes(font)
+    assert themes.theme_font("red-belly", path.name, dirs) == font
+    monkeypatch.setattr(themes, "MAX_FONT_BYTES", len(font) - 1)
+    assert themes.theme_font("red-belly", path.name, dirs) is None
+
+
+def test_theme_font_rejects_symlinks(tmp_path):
+    from zentrainer.server.themes import BUNDLED, theme_font
+
+    pack = tmp_path / "links"
+    pack.mkdir()
+    (pack / "theme.json").write_text('{"id": "links"}')
+    outside = BUNDLED / "red-belly" / "Saira-latin.woff2"
+    inside = pack / "real.woff2"
+    inside.write_bytes(outside.read_bytes())
+    for target in (inside, outside):
+        link = pack / (target.stem + "-link.woff2")
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("this machine can't make symlinks")
+        assert theme_font("links", link.name, [tmp_path]) is None
+
+
+def test_theme_font_route(monkeypatch):
+    import asyncio
+
+    pytest.importorskip("aiohttp")
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from zentrainer.server import themes
+    from zentrainer.server.routes import host
+
+    monkeypatch.setattr(themes, "theme_dirs", lambda: [themes.BUNDLED])
+    app = web.Application()
+    routes = web.RouteTableDef()
+    host.register(types.SimpleNamespace(routes=routes))
+    app.add_routes(routes)
+
+    async def check():
+        async with TestClient(TestServer(app)) as client:
+            base = "/zentrainer/api/themes/red-belly"
+            css = await client.get(base + "/css")
+            url = base + "/fonts/Saira-latin.woff2"
+            assert css.charset == "utf-8" and url in await css.text()
+            response = await client.get(url)
+            assert response.status == 200 and response.content_type == "font/woff2"
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+            assert await response.read() == (themes.BUNDLED / "red-belly" / "Saira-latin.woff2").read_bytes()
+            cached = await client.get(url, headers={"If-None-Match": response.headers["ETag"]})
+            assert cached.status == 304
+            assert (await client.get(base + "/fonts/theme.json")).status == 404
+
+    asyncio.run(check())
 
 
 def test_targets_match_by_structure_across_families():
