@@ -18,33 +18,40 @@ try:
 except ImportError:  # the Registry pack: the app came built
     webdist = None
 
-ROOT = WEB_DIST.parents[1]
-
 _checked = False
-_lock: asyncio.Lock | None = None
+_fetch: asyncio.Task | None = None
+
+
+async def _fetch_app() -> None:
+    global _checked, _fetch
+    try:
+        await asyncio.to_thread(webdist.ensure)
+        _checked = not webdist.why and (WEB_DIST / "index.html").is_file()
+    except Exception:
+        logging.exception("[ZenTrainer] web app fetch failed")
+    finally:
+        _fetch = None
 
 
 async def _ensure_once() -> None:
-    global _checked, _lock
+    global _fetch
     if _checked or webdist is None:
         return
-    _lock = _lock or asyncio.Lock()
-    async with _lock:
-        if not _checked:
-            try:
-                await asyncio.get_running_loop().run_in_executor(None, webdist.ensure)
-            except Exception:
-                logging.exception("[ZenTrainer] web app fetch failed")
-            _checked = True
+    # Tabs share one download even if the first browser disconnects. Reload retries a failure.
+    if _fetch is None:
+        _fetch = asyncio.create_task(_fetch_app())
+    await asyncio.shield(_fetch)
 
 
 def _missing_page() -> str:
-    why = f" ({webdist.why})" if webdist and webdist.why else ""
-    return (f"ZenTrainer's web app isn't here{why}.\n\n"
-            f"From {ROOT}:\n"
-            "  scripts/zt web        fetches the prebuilt app (or builds it, with pnpm)\n"
-            "  cd web && pnpm install && pnpm build   builds it yourself\n\n"
-            "or install ZenTrainer from ComfyUI Manager / the Registry, which includes it. Then reload this page.")
+    if webdist is None:
+        return "ZenTrainer's bundled web app is missing. Reinstall ZenTrainer from ComfyUI Manager."
+    reason = webdist.why or "Check the ComfyUI console for [ZenTrainer] errors"
+    return (f"ZenTrainer couldn't load the web app.\n{reason}.\n\n"
+            "Reload this page to retry. No ComfyUI restart is needed.\n"
+            "For a manual install, extract the matching web-dist build into ZenTrainer/web/dist/ "
+            "so it contains index.html and assets/.\n"
+            "ComfyUI Manager's Registry package includes the app.")
 
 
 def register(server) -> None:
@@ -57,13 +64,14 @@ def register(server) -> None:
 
     @routes.get("/zentrainer/{path:.*}")
     async def app(request):
-        await _ensure_once()
         rel = request.match_info["path"] or "index.html"
+        if not rel.startswith(("assets/", "logos/", "favicon.svg")):
+            await _ensure_once()
         target = (WEB_DIST / rel).resolve()
         if WEB_DIST not in target.parents or not target.is_file():
             target = WEB_DIST / "index.html"  # SPA fallback
         if not target.is_file():
-            return web.Response(text=_missing_page(), status=503)
+            return web.Response(text=_missing_page(), status=503, headers={"Cache-Control": "no-store"})
         return web.FileResponse(target)
 
 

@@ -6,7 +6,7 @@ name: web-dist
 on:
   push:
     branches: [main]
-    paths: ['web/**']
+    paths: ['web/**', 'engine/zentrainer/server/webdist.py', '.github/workflows/web-dist.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,6 +32,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
+      - name: Fingerprint the source for installs without Git history
+        run: |
+          PYTHONPATH=engine python3 -c 'from zentrainer.server.webdist import source_digest; print(source_digest())' > "$RUNNER_TEMP/WEB_SHA256"
+
       - name: Build the app
         working-directory: web
         run: |
@@ -45,6 +49,7 @@ jobs:
           out=$(mktemp -d)
           cp -r web/dist/. "$out"
           echo "$source" > "$out/SOURCE"
+          cp "$RUNNER_TEMP/WEB_SHA256" "$out/"
           cd "$out"
           git init -q -b web-dist
           git add -A
