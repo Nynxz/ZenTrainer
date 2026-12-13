@@ -323,3 +323,20 @@ def test_any_other_error_building_a_question_still_raises(monkeypatch):
     with pytest.raises(RuntimeError):
         ui.confirm("Install?")
     assert ui._plain is False
+
+
+def test_benchmark_uses_managed_python_and_gpu(clones, monkeypatch):
+    from zt import main
+
+    _, _, user = clones
+    py = repo.venv_python()
+    py.parent.mkdir(parents=True)
+    py.touch()
+    monkeypatch.setattr(repo, "local", lambda: {"cuda_device": 2})
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, check: calls.append((cmd, check)))
+    main.dispatch(main.parser().parse_args(["benchmark", "kernels", "--quick", "--output", "my report.json"]))
+    main.dispatch(main.parser().parse_args(["benchmark", "kernels", "--device", "0"]))
+    start = [str(py), "-I", str(user / "cli/zt/benchmark.py"), "--device"]
+    assert calls == [(start + ["2", "--quick", "--output", "my report.json"], True), (start + ["0"], True)]
+    assert untouched(user)

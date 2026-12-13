@@ -18,6 +18,9 @@ and Manager show.
   with its own settings in `samples.scheduler_options`. Each sample size gets its own schedule, and
   a node this ComfyUI doesn't have, or a missing setting, stops the run when it's submitted.
 
+- **Benchmark W8A8 on your GPU.** Run `zt benchmark kernels` on AMD or NVIDIA to compare Triton
+  kernel timings and save a local JSON report. No model or dataset needed.
+
 - **Ideogram 4 trains correctly in bf16.** Under ZenTrainer's training autocast, Ideogram 4's
   image positions were computed in bf16, which can't tell them apart at the size they start at
   (65536), so the model saw a scrambled picture: its prediction at noise 0.9 kept a cosine of 0.33 to
