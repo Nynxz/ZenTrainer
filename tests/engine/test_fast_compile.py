@@ -101,6 +101,39 @@ def test_int8_install_uses_shared_method_object(monkeypatch):
     assert all("forward" not in m.__dict__ and "_zt_orig_forward" not in m.__dict__ for m in model)
 
 
+def test_offload_fit_ignores_eager_probes_and_recompiles(monkeypatch):
+    from zentrainer.harness.kernels import compile as compiler
+
+    t = T.Trainer.__new__(T.Trainer)
+    t.step = t.train_seconds = 0
+    t._compiled = 4
+    t.spec = types.SimpleNamespace(optim=types.SimpleNamespace(steps=4), dataset=types.SimpleNamespace(resolution=768))
+    t.dataset = t.batches = None
+    t._auto_vram = lambda: True
+    t._handle_commands = t._tighten = lambda: None
+    t.progress = types.SimpleNamespace(update_absolute=lambda step: None)
+    t.callbacks = []
+    t._keep_settle = 1
+    frames = 0
+
+    def train_step():
+        nonlocal frames
+        t._step_key = "same bucket"
+        if t.step == 0:
+            t._keep_settle = 0
+        elif t.step in (1, 3):
+            frames += 1
+
+    t._train_step = train_step
+    monkeypatch.setattr(compiler, "compiled_frame_count", lambda: frames)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats", lambda: None)
+    monkeypatch.setattr(torch.cuda, "max_memory_reserved", lambda: 100)
+    assert t.loop() == "done"
+    assert [(step, key) for step, seconds, key in t._times] == [(2, "same bucket")]
+    assert t._peak == 100
+
+
 def test_precompile_eager_probe_jumps_in_one_shot_and_unhooks_before_compile(monkeypatch):
     stances = []
     monkeypatch.setattr(T.torch.compiler, "set_stance", lambda s: stances.append(s))
@@ -146,6 +179,21 @@ def test_precompile_eager_probe_jumps_in_one_shot_and_unhooks_before_compile(mon
     assert stances == ["force_eager", "default"]
     assert t._ckpt.kept == 44
     assert keep_calls == [1, 37, 44]
+
+    # A higher compiled peak mustn't flush the allocator or refit using the old eager costs.
+    t._peak = 24 * 1024 ** 3
+    flushes = []
+    monkeypatch.setattr(T.torch.cuda, "empty_cache", lambda: flushes.append(t._keep_warm))
+    for _ in range(2, T.KEEP_AT[-1]):
+        t._keep_step(768)
+    assert keep_calls == [1, 37, 44]
+    assert not flushes
+    assert t._back_off_kept() and t._ckpt.kept < 44
+
+    t._auto_vram = lambda: False
+    t._new_resolution(1024)
+    assert t._keep_settle == 1 and t._ckpt.kept == 1 and stances[-1] == "force_eager"
+    t._finish_eager_settle()
 
 
 def test_back_off_kept_during_eager_probe_exits_eager_and_does_not_rehook(monkeypatch):

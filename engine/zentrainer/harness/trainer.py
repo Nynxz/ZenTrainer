@@ -223,8 +223,8 @@ HEADROOM_PER_TOKEN = int(1.0 * 1024 ** 2)  # measured: 73 frames at 512 (~5.3k t
 TIGHTEN_AT = (4, 12, 40)
 TIGHTEN_MARGIN = 1024 ** 3
 TIGHTEN_RETRIES = 3
-# each fit is a trial: measured over these steps after it (the recompile it may cause is over by
-# then), it stays only if steps didn't get slower than this and the allocator never had to retry.
+# Each fit is a trial over these steps after it. It stays only if steps didn't get slower
+# than this and the allocator never had to retry.
 # A card run nearly full can be slower than one streaming more weights. Steps are compared with
 # steps of the same shape before the fit: H3 clips of different lengths took 1.4 to 3 s a step,
 # and raw times "measured" every fit as slower. No same-shaped pair by TRIAL_LONGEST: kept.
@@ -1019,7 +1019,10 @@ class Trainer:
     # ---- the loop --------------------------------------------------------------
 
     def loop(self) -> str:
+        from .kernels.compile import compiled_frame_count
+
         total = self.spec.optim.steps
+        auto_vram = self._auto_vram()
         self._peak = 0  # the most VRAM PyTorch held during training steps (callbacks reset its own counter)
         self._peak_has_face_id = False
         self._warm = 0
@@ -1044,11 +1047,17 @@ class Trainer:
                 self._step_had_face_id = False
                 self._in_oom_retry = True
                 try:
-                    ts = time.perf_counter()
+                    # A new graph can take minutes even late in a trial. Counting it as a slow
+                    # step can undo a good fit, move the weights back and force another compile.
+                    measure = (auto_vram and self._warm < TIGHTEN_AT[-1] + TRIAL_LONGEST
+                               and not getattr(self, "_keep_settle", 0))
+                    if measure:
+                        frames = compiled_frame_count() if self._compiled else None
+                        ts = time.perf_counter()
                     self._train_step()
-                    # (warm step, seconds, the step's shape): fits compare steps of the same shape
-                    self._times = (getattr(self, "_times", []) +
-                                   [(self._warm, time.perf_counter() - ts, getattr(self, "_step_key", None))])[-24:]
+                    if measure and (frames is None or compiled_frame_count() == frames):
+                        timing = (self._warm, time.perf_counter() - ts, getattr(self, "_step_key", None))
+                        self._times = (self._times + [timing])[-24:]
                     self._backoffs = 0  # the retries count in a row: a long run's sample passes don't use them up
                     self._keep_backoffs = 0
                 except torch.OutOfMemoryError as e:
@@ -1439,6 +1448,10 @@ class Trainer:
             return
         if res < getattr(self, "_res_seen", 0):
             return
+        # The compiled layout is settled for this resolution. Its measurement hooks are gone,
+        # so fitting again would change graphs on stale costs. OOM recovery can still drop blocks.
+        if getattr(self, "_compiled", 0) and not getattr(self, "_keep_settle", 0):
+            return
         self._keep_warm = getattr(self, "_keep_warm", 0) + 1
         if self._keep_warm in KEEP_AT or getattr(self, "_keep_settle", 0):
             self._fit_kept()
@@ -1532,7 +1545,7 @@ class Trainer:
             if raw_cost <= 0:
                 if settle:
                     # Probe block had no measurable activation cost (e.g. excluded by network.blocks):
-                    # leave eager stance so compile proceeds cleanly and later KEEP_AT steps can retry.
+                    # leave eager stance so compile proceeds cleanly.
                     self._finish_eager_settle()
                 return
             scale = self._bucket_scale()
@@ -1551,8 +1564,8 @@ class Trainer:
             moved = want != ck.kept
             if moved:
                 was = ck.kept
-                if settle or getattr(self, "_compiled", 0):
-                    ck.keep(want)  # never re-register forward hooks on compiled blocks
+                if settle:
+                    ck.keep(want)  # the probe already registered its hooks
                 else:
                     self._kept(want)
                 gb = 1024 ** 3
