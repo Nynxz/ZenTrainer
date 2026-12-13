@@ -118,11 +118,16 @@ def theme_file(theme_id: str, name: str, dirs: list[Path] | None = None) -> tupl
     safe = os.path.basename(name)
     if found is None or not safe or safe != name:
         return None
-    path = found[1] / safe
+    folder = found[1].resolve()
+    path = folder / safe
     mime = FILE_TYPES.get(path.suffix.lower())
     if mime is None or not path.is_file():
         return None
     try:
-        return path.read_bytes(), mime
+        real = path.resolve()
+        # a symlink inside the pack can point elsewhere: only a file that really sits in the pack
+        if real.parent != folder:
+            return None
+        return real.read_bytes(), mime
     except OSError:
         return None

@@ -312,6 +312,30 @@ def test_theme_files_serve_fonts_and_stay_in_their_folder():
     assert theme_file("red-belly", "missing.woff2", [BUNDLED]) is None
 
 
+def test_theme_files_do_not_follow_a_symlink_out_of_the_pack(tmp_path):
+    # a pack could carry leak.woff2 -> somewhere outside; the bare-name and suffix checks pass, so the
+    # resolved path has to be checked too
+    import os
+
+    from zentrainer.server.themes import theme_file
+
+    pack = tmp_path / "leaky"
+    pack.mkdir()
+    (pack / "theme.json").write_text('{"id": "leaky", "name": "Leaky", "tokens": {"dark": {}}}')
+    (pack / "real.woff2").write_bytes(b"wOF2real")
+    outside = tmp_path / "outside.woff2"
+    outside.write_bytes(b"wOF2secret")
+    try:
+        os.symlink(outside, pack / "leak.woff2")
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine can't make symlinks")
+
+    assert theme_file("leaky", "leak.woff2", [tmp_path]) is None
+    # a real font in the same pack still serves
+    data, mime = theme_file("leaky", "real.woff2", [tmp_path])
+    assert mime == "font/woff2" and data == b"wOF2real"
+
+
 def test_targets_match_by_structure_across_families():
     from zentrainer.harness.network import matches
 
