@@ -157,7 +157,10 @@ def _install(data: bytes, want: str) -> None:
             raise
         if old.exists():
             if managed:
-                shutil.rmtree(old)
+                try:
+                    shutil.rmtree(old)
+                except OSError as e:
+                    logging.warning("[ZenTrainer] web app installed, couldn't remove backup %s: %s", old, e)
             else:
                 logging.info("[ZenTrainer] previous incomplete web folder kept at %s", old)
 

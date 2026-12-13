@@ -208,6 +208,26 @@ def test_locked_folder_rolls_back(clone, monkeypatch):
     assert (dist / "index.html").read_text() == "old"
 
 
+def test_locked_backup_does_not_fail_install(clone, monkeypatch, caplog):
+    dist, head = clone
+    dist.mkdir()
+    (dist / "index.html").write_text("old")
+    (dist / ".source").write_text("old")
+    github_zip(monkeypatch, head)
+    rmtree = webdist.shutil.rmtree
+
+    def locked(path, *args, **kwargs):
+        if str(path).endswith("-old"):
+            raise PermissionError("in use")
+        return rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(webdist.shutil, "rmtree", locked)
+    webdist.ensure()
+    assert not webdist.why and webdist._wanted() is None
+    assert (dist / "assets/app.js").read_text() == "js"
+    assert "couldn't remove backup" in caplog.text
+
+
 def test_both_downloads_fail_then_reload_works(clone, monkeypatch, caplog):
     from zentrainer.server.routes import webapp
 
