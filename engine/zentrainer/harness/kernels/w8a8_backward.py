@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import torch
 
+from . import autotune
+
 try:
     import triton
     import triton.language as tl
@@ -101,7 +103,7 @@ if TRITON_AVAILABLE:
             tl.store(q_row + offs, v.to(tl.int8), mask=m)
         tl.store(R + row, step)
 
-    @triton.autotune(
+    @autotune(
         configs=_tile_configs(),
         # the token count bucketed to its power of 2 (as Fizgig's W8A16 kernel): a run tunes once
         # per shape bucket, not once per caption length

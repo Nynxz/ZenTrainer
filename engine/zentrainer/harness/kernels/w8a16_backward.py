@@ -18,6 +18,8 @@ counts (4k+), about even below ~1.7k tokens; it always saves the transient bf16 
 import logging
 import torch
 
+from . import autotune
+
 _log = logging.getLogger(__name__)
 _fallback_warned = False
 
@@ -47,7 +49,7 @@ if TRITON_AVAILABLE:
         triton.Config({"BLOCK_M": 64, "BLOCK_K": 128, "BLOCK_N": 64}, num_stages=2, num_warps=4),
     ]
 
-    @triton.autotune(
+    @autotune(
         configs=_AMD_CONFIGS if torch.version.hip else _NVIDIA_CONFIGS,
         # M_KEY, not M: keyed on the exact token count, a training run re-tunes for every
         # caption length (measured: 1,488 config benchmarks in one 46-step epoch, 160 more in

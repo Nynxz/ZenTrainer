@@ -301,6 +301,34 @@ def test_stream_k_oom_fallback_stream_isolation_and_rng_replay(monkeypatch):
 
 
 @gpu
+@pytest.mark.parametrize("group", [0, 256])
+def test_triton_w8a8_reuses_one_graph_across_token_buckets(group):
+    from zentrainer.harness.kernels import int8_backward as ib, w8a8_backward as wb
+
+    if not wb.TRITON_AVAILABLE:
+        pytest.skip("no Triton")
+    graphs = []
+
+    def backend(gm, inputs):
+        graphs.append(gm)
+        return gm.forward
+
+    # Run the captured graph directly so eager and compiled draw the same rounding seed.
+    compiled = torch.compile(ib._w8a8_input_grad, backend=backend, dynamic=True, fullgraph=True)
+    q = torch.randint(-127, 127, (256, 512), device="cuda", dtype=torch.int8)
+    scale = torch.rand(256, device="cuda")
+    for m in (129, 120, 155):
+        grad = torch.randn(m, 256, device="cuda", dtype=torch.bfloat16)
+        res = torch.randn(m, 512, device="cuda", dtype=torch.bfloat16)
+        torch.manual_seed(m)
+        expected = ib._w8a8_input_grad(grad, q, scale, group, res)
+        torch.manual_seed(m)
+        actual = compiled(grad, q, scale, group, res)
+        assert torch.equal(actual, expected)
+    assert len(graphs) == 1
+
+
+@gpu
 def test_triton_hadamard256_residual_and_int8_matmul_residual():
     """The Triton W8A8 path (ROCm's primary path) fuses residual into int8_matmul and hadamard256."""
     from zentrainer.harness.kernels import w8a8_backward as wb

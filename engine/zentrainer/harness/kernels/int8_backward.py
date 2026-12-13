@@ -123,26 +123,42 @@ def w8a8_input_grad(grad_2d: torch.Tensor, q: torch.Tensor, scale: torch.Tensor,
     return _w8a8_input_grad(grad_2d, q, scale, group, residual)
 
 
+def _triton_input_grad(grad: torch.Tensor, q: torch.Tensor, scale: torch.Tensor, seed: torch.Tensor,
+                       group: int, residual: torch.Tensor | None) -> torch.Tensor:
+    from .w8a8_backward import hadamard256_residual, int8_matmul, quantize_rows
+
+    gq, step = quantize_rows(grad, scale, seed)
+    if not group:
+        return int8_matmul(gq, q, step, residual)
+    g = int8_matmul(gq, q, step)
+    m, k = g.shape
+    if group == 256 and k % 256 == 0:
+        return hadamard256_residual(g, residual)
+    h = _hadamard(group, g.device, torch.bfloat16)
+    g = torch.matmul(g.view(m, k // group, group), h.T).view(m, k)
+    return g if residual is None else g + residual.to(g.dtype)
+
+
+# Keep Triton's token bucket and launch grids out of Dynamo's shape guards. The seed stays
+# in the training graph so every invocation gets fresh stochastic rounding noise.
+_triton_grad_op = torch.library.custom_op("zentrainer::triton_w8a8_input_grad", mutates_args=())(_triton_input_grad)
+
+
+@_triton_grad_op.register_fake
+def _(grad, q, scale, seed, group, residual):
+    return grad.new_empty((grad.shape[0], q.shape[1]), dtype=torch.bfloat16)
+
+
 def _w8a8_input_grad(grad_2d: torch.Tensor, q: torch.Tensor, scale: torch.Tensor, group: int,
                      residual: torch.Tensor | None = None) -> torch.Tensor:
     m, n = grad_2d.shape
     k = q.shape[1]
-    try:
-        from .w8a8_backward import TRITON_AVAILABLE, hadamard256_residual, int8_matmul, quantize_rows
-    except Exception:
-        TRITON_AVAILABLE = False
-    if TRITON_AVAILABLE:  # fused Triton kernels (kernels/w8a8_backward.py), ROCm and CUDA fallback
-        seed = torch.randint(0, 2**31 - 1, (1,), device=grad_2d.device, dtype=torch.int32)  # no .item(): compile-safe
-        gq, step = quantize_rows(grad_2d, scale, seed)
-        if group == 256 and k % 256 == 0:
-            g = int8_matmul(gq, q, step)
-            return hadamard256_residual(g, residual)
-        if not group:
-            return int8_matmul(gq, q, step, residual)
-        g = int8_matmul(gq, q, step)
-        h = _hadamard(group, g.device, torch.bfloat16)
-        g = torch.matmul(g.view(m, k // group, group), h.T).view(m, k)
-        return g if residual is None else g + residual.to(g.dtype)
+    from .w8a8_backward import TRITON_AVAILABLE
+
+    if TRITON_AVAILABLE:
+        seed = torch.randint(0, 2**31 - 1, (1,), device=grad_2d.device, dtype=torch.int32)
+        run = _triton_grad_op if torch.compiler.is_compiling() else _triton_input_grad
+        return run(grad_2d, q, scale, seed, group, residual)
     gs = grad_2d.float() * scale.reshape(1, -1).float()
     step = gs.abs().amax(dim=1, keepdim=True).clamp_min(1e-30) / 127.0
     # stochastic rounding: each value lands on a neighbouring int8 step with the odds that keep
