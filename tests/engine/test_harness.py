@@ -299,6 +299,19 @@ def test_themes_later_source_wins_and_css_refs_inline(tmp_path):
     assert theme_css("nynxz", [BUNDLED]) is None and theme_css("no-such-theme", [BUNDLED]) is None
 
 
+def test_theme_files_serve_fonts_and_stay_in_their_folder():
+    # the app's CSP allows same-origin fonts but not `data:` ones, so a pack's font is a file served
+    # by the engine; the name must not climb out of the pack folder
+    from zentrainer.server.themes import BUNDLED, theme_file
+
+    data, mime = theme_file("red-belly", "Saira-latin.woff2", [BUNDLED])
+    assert mime == "font/woff2" and data[:4] == b"wOF2"
+    assert theme_file("red-belly", "../theme.json", [BUNDLED]) is None
+    assert theme_file("red-belly", "theme.json", [BUNDLED]) is None  # only fonts
+    assert theme_file("no-such-theme", "Saira-latin.woff2", [BUNDLED]) is None
+    assert theme_file("red-belly", "missing.woff2", [BUNDLED]) is None
+
+
 def test_targets_match_by_structure_across_families():
     from zentrainer.harness.network import matches
 

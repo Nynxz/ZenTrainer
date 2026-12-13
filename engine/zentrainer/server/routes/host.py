@@ -25,16 +25,17 @@ def register(server) -> None:
         return web.json_response({"version": __version__, "capabilities": _capabilities(), "stale": _code_stale(),
                                   "comfy_old": comfy_too_old(), **_web_state()})
 
-    def _revalidated(request, text: str, content_type: str):
-        """`text` with an ETag the browser revalidates: it keeps its copy between loads (a 304 is a
+    def _revalidated(request, body: str | bytes, content_type: str):
+        """`body` with an ETag the browser revalidates: it keeps its copy between loads (a 304 is a
         few hundred bytes) yet sees an edit at once."""
         import hashlib
 
-        tag = f'"{hashlib.sha1(text.encode()).hexdigest()[:20]}"'
+        raw = body.encode() if isinstance(body, str) else body
+        tag = f'"{hashlib.sha1(raw).hexdigest()[:20]}"'
         headers = {"ETag": tag, "Cache-Control": "no-cache"}
         if request.headers.get("If-None-Match") == tag:
             return web.Response(status=304, headers=headers)
-        return web.Response(text=text, content_type=content_type, headers=headers)
+        return web.Response(body=raw, content_type=content_type, headers=headers)
 
     @routes.get("/zentrainer/api/themes")
     async def themes(request):
@@ -52,6 +53,17 @@ def register(server) -> None:
         if css is None:
             return web.Response(status=404, text="no CSS for that theme")
         return _revalidated(request, css, "text/css")
+
+    @routes.get("/zentrainer/api/themes/{theme_id}/file/{name}")
+    async def one_theme_file(request):
+        """A file a pack ships (its font). The app's CSP allows same-origin fonts but not `data:` ones,
+        so a pack's @font-face points here."""
+        from ..themes import theme_file
+
+        got = await asyncio.to_thread(theme_file, request.match_info["theme_id"], request.match_info["name"])
+        if got is None:
+            return web.Response(status=404, text="no such file in that theme")
+        return _revalidated(request, got[0], got[1])
 
     @routes.get("/zentrainer/api/system/models")
     async def loaded_models(_request):
