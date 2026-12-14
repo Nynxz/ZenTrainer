@@ -5,6 +5,10 @@ and Manager show.
 
 ## 0.5.0 (2026-12-13)
 
+- **Faster repeat starts for int8 training on AMD and other Triton setups.** W8A8 can reuse a
+  compiled graph across different token counts. W8A8 and fused W8A16 reuse kernel tuning results
+  across launches on Triton versions that support disk caching.
+
 - **Ideogram 4.6.** In the model list, with a profile from Ideogram's LoRA recipe, Ostris's training
   adapter in the adapter picker (keep it on: without it a LoRA breaks 4.6's 12-step sampling), and
   samples on Ideogram's 12-step, no-guidance schedule (from ComfyUI's Ideogram 4 Scheduler, so
