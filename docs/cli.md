@@ -71,6 +71,33 @@ done
 `--end` puts each run at the end of the queue instead of starting it next. `--profile ID` starts from
 an engine profile's settings (engine/profiles/), with the file's own on top.
 
+## Benchmark the W8A8 kernels
+
+Use an idle GPU and the ComfyUI environment installed by `zt setup`. The benchmark runs locally
+with synthetic inputs. It doesn't start a server, train a model or upload results.
+
+```sh
+zt benchmark kernels --quick                         # one shape
+zt benchmark kernels --output w8a8.json              # all twelve shapes
+zt benchmark kernels --device 1 --output gpu1.json   # choose a different GPU
+```
+
+The default GPU is the one selected at setup. Without `--output`, reports go under
+`.zentrainer/benchmarks/` in the clone. Choose a new filename for each run. For an existing
+ComfyUI environment, run `python cli/zt/benchmark.py --quick` from the clone with that Python.
+
+The benchmark measures the **Triton** W8A8 backward on ROCm or CUDA. It tries different ways to
+quantize gradient rows, multiply int8 matrices and apply the ConvRot rotation. It discards any
+configuration that changes an output byte. Then it times all three stages together with the
+current settings and the fastest candidates, alternating their order. It uses a temporary Triton
+cache, so the first measurement can take a while to compile.
+
+The JSON includes GPU and software versions, a kernel source hash, the selected configurations,
+rejected candidates and timings in microseconds. Compare the medians of `pipeline_us.current` and
+`pipeline_us.candidate` for each shape. Lower is faster. Repeat close results on the same idle GPU.
+This measures warmed kernels with preallocated buffers. It excludes compilation, NVIDIA's separate
+native CUDA implementation and the rest of the training step. Use `zt profile RUN` for a real run.
+
 ## The commands
 
 | Command | What it does |
@@ -86,6 +113,7 @@ an engine profile's settings (engine/profiles/), with the file's own on top.
 | `zt sample RUN "prompt" [--base] [--size WxH] [--seed N]` | Render a prompt with the current LoRA, mid-run (`--base`: without it, to compare) |
 | `zt queue [pause\|resume]` | Show the queue, or pause or resume it |
 | `zt caption DATASET --model FILE [--style nl\|tags] [--all]` | Auto-caption a dataset with a vision text encoder |
+| `zt benchmark kernels [--quick] [--device N] [--output FILE]` | Compare W8A8 Triton settings and save a JSON report |
 | `zt profile RUN` | Profile one training step: where the GPU time goes |
 | `zt shrink PATH... [--dtype bf16\|fp16]` | Rewrite fp32 LoRA files in bf16 (half the size) |
 | `zt monitor` | A live dashboard of the queue, runs and memory |

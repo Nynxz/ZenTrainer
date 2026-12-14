@@ -7,6 +7,7 @@
     zt restart [--force]       restart the running managed ComfyUI
     zt monitor                 a live dashboard of the queue, runs and memory
     zt extras optimizers
+    zt benchmark kernels [--quick] [--device N] [--output FILE]
     zt update [--ref REF]      pull ZenTrainer (fast-forward only), re-sync ComfyUI and the web app
     zt attach COMFYUI_DIR      zt doctor      zt web [--build]
 
@@ -29,7 +30,7 @@ import argparse
 import subprocess
 import sys
 
-from . import api, comfy, repo, ui
+from . import api, benchmark, comfy, repo, ui
 
 
 def _client(sub, name: str, help: str):
@@ -67,6 +68,10 @@ def parser() -> argparse.ArgumentParser:
     s = _client(sub, "restart", "restart the running managed ComfyUI (picks up engine changes)")
     s.add_argument("--force", action="store_true", help="even if a run is training")
     _client(sub, "monitor", "a live dashboard of the queue, runs and memory")
+
+    s = sub.add_parser("benchmark", help="time W8A8 Triton kernels on an idle GPU without a model")
+    s.add_argument("suite", choices=["kernels"])
+    benchmark.arguments(s)
 
     s = sub.add_parser("extras", help="install optional packages into the managed ComfyUI")
     s.add_argument("groups", nargs="+", choices=list(comfy.EXTRAS),
@@ -156,6 +161,8 @@ def dispatch(a: argparse.Namespace) -> None:
             if not up:
                 ui.die(f"no ZenTrainer answering on :{ports.configured(port)}; start it with `zt start` (or `zt`)")
             monitor.run(up)
+        case "benchmark":
+            benchmark.launch(a)
         case "extras":
             comfy.extras(a.groups)
         case "update":
