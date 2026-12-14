@@ -13,6 +13,10 @@ and Manager show.
   scaled latents. Edit training (control sets as reference pictures) works on 4.6 too. The trigger
   word goes into the summary of a caption in Ideogram's JSON format, as it does for Fibo's.
 
+- **Fewer pauses with Compile blocks.** Automatic checkpoint skipping settles before compilation
+  and fits again at higher resolutions or backs off when VRAM runs out. Offloading ignores time
+  spent compiling when it checks whether keeping more weights on the GPU helped.
+
 - **Samples on a ComfyUI scheduler node.** A run's sample scheduler can be a scheduler node that
   works from the steps and the picture's size, such as Ideogram 4 Scheduler or Flux 2 Scheduler,
   with its own settings in `samples.scheduler_options`. Each sample size gets its own schedule, and
