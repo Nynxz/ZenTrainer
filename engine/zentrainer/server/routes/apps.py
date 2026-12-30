@@ -10,7 +10,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from .common import _bad, _loopback
+from .common import _bad, _comfy_api
 
 
 def register(server) -> None:
@@ -95,7 +95,7 @@ def register(server) -> None:
                            "extra_data": {"zentrainer_app": app.id, "preview_method": "auto"}}
                 if b.get("client_id"):
                     payload["client_id"] = b["client_id"]
-                async with s.post(_loopback(server) + "/prompt", json=payload) as r:
+                async with s.post(_comfy_api(server) + "/prompt", json=payload) as r:
                     result = await r.json()
                 if r.status != 200:
                     return _bad("ComfyUI rejected the workflow", 422, comfy=result, submitted=len(submitted))
@@ -114,11 +114,11 @@ def register(server) -> None:
         if pending:
             async with aiohttp.ClientSession() as s:
                 for c in pending:
-                    async with s.get(_loopback(server) + f"/history/{c['prompt_id']}") as r:
+                    async with s.get(_comfy_api(server) + f"/history/{c['prompt_id']}") as r:
                         if r.status == 200:
                             history.update(await r.json())
                 if any(c["prompt_id"] not in history for c in pending):
-                    async with s.get(_loopback(server) + "/queue") as r:
+                    async with s.get(_comfy_api(server) + "/queue") as r:
                         q = await r.json() if r.status == 200 else {}
                     queued = {str(e[1]) for k in ("queue_running", "queue_pending") for e in q.get(k, []) if len(e) > 1}
         resolved = resolve(batch, history, queued)

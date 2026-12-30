@@ -1,5 +1,7 @@
 // The fetch helper every area's calls go through, and what they share: errors, image URLs, websocket events.
 
+import { apiUrl } from '@/api/prefix'
+
 export class EngineError extends Error {
   constructor(
     message: string,
@@ -11,7 +13,7 @@ export class EngineError extends Error {
 }
 
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/zentrainer/api${path}`, {
+  const res = await fetch(apiUrl(path), {
     ...init,
     headers: { 'Content-Type': 'application/json', ...init?.headers },
   })
@@ -24,7 +26,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
  *  /view only knows ComfyUI's own folders, and datasets and results can live in the ZenTrainer folder. */
 export function viewUrl(f: { filename: string; subfolder: string; type?: string }): string {
   const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder, type: f.type ?? 'output' })
-  return `/zentrainer/api/files/view?${q}`
+  return apiUrl(`/files/view?${q}`)
 }
 
 /** Websocket event names; mirror engine/zentrainer/events.py. */

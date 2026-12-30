@@ -53,6 +53,7 @@ export default defineConfig({
     // engine/catalog/families.json is imported from outside web/
     fs: { allow: ['..'] },
     proxy: {
+      '/api': toComfy,
       '/zentrainer/api': toComfy,
       '/zenkit': toComfy,
       '/object_info': toComfy,

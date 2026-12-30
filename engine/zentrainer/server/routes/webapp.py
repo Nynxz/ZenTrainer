@@ -55,14 +55,16 @@ def _missing_page() -> str:
 
 
 def register(server) -> None:
-    routes = server.routes
-
     # The standalone app. Built by `pnpm build` in web/; dev uses Vite's server instead.
-    @routes.get("/zentrainer")
+    # Registered straight on the app, not on server.routes: ComfyUI 0.50 duplicates every
+    # PromptServer route under /api and warns when the plain one is used, and a page is not an
+    # API route. The catch-all skips /zentrainer/api/... so the engine's own routes — added to
+    # server.routes later — still win over it.
+    app_router = server.app.router
+
     async def app_redirect(_request):
         raise web.HTTPFound("/zentrainer/")
 
-    @routes.get("/zentrainer/{path:.*}")
     async def app(request):
         rel = request.match_info["path"] or "index.html"
         if not rel.startswith(("assets/", "logos/", "favicon.svg")):
@@ -73,6 +75,9 @@ def register(server) -> None:
         if not target.is_file():
             return web.Response(text=_missing_page(), status=503, headers={"Cache-Control": "no-store"})
         return web.FileResponse(target)
+
+    app_router.add_get("/zentrainer", app_redirect)
+    app_router.add_get("/zentrainer/{path:(?!api/).*}", app)
 
 
 _client_id: str | None = None

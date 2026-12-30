@@ -26,7 +26,8 @@ STATUS_STYLE = {"running": "bold green", "queued": "cyan", "paused": "yellow", "
 
 def call(method: str, path: str, body=None, port: int | None = None, timeout: float = 60):
     """One API request; dies with the server's own message when it says no."""
-    url = f"http://127.0.0.1:{ports.current(port)}/zentrainer/api{path}"
+    p = ports.current(port)
+    url = f"http://127.0.0.1:{p}{ports.api_prefix(p)}/zentrainer/api{path}"
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
     try:

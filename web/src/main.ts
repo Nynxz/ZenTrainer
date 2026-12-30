@@ -5,6 +5,7 @@ import './app.css'
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
+import { detectApiPrefix } from '@/api/prefix'
 import { registerLoraSource } from '@/lib/loraSource'
 import { initSettings } from '@/stores/settings'
 import { initTheme } from '@/lib/theme'
@@ -45,5 +46,6 @@ const router = createRouter({
 })
 
 registerLoraSource()
+await detectApiPrefix()
 await Promise.all([initTheme(), initSettings(), loadRecipes()])
 createApp(App).use(router).mount('#app')

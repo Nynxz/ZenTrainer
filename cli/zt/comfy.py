@@ -434,7 +434,7 @@ def restart(port: int | None = None, force: bool = False) -> None:
     port = ports.running(port)
     if not port:
         ui.die("nothing answering; start it with `zt start` or `zt dev`")
-    req = urllib.request.Request(f"http://127.0.0.1:{port}/zentrainer/api/restart", method="POST",
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{ports.api_prefix(port)}/zentrainer/api/restart", method="POST",
                                  data=json.dumps({"force": force}).encode(), headers={"Content-Type": "application/json"})
     try:
         urllib.request.urlopen(req, timeout=5)

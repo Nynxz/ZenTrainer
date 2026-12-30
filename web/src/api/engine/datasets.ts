@@ -2,6 +2,7 @@
 
 import { getClientId } from '../comfy'
 import { call, EngineError } from './client'
+import { apiUrl } from '@/api/prefix'
 import type { ModelDownload } from './models'
 
 /** a dataset's health now and over time (engine dataset_stats.snapshot) */
@@ -242,7 +243,7 @@ export const dsPath = (name: string) => `/datasets/${encodeURIComponent(name)}`
 
 /** Cached server-side thumbnail of a dataset image or mask. */
 export function thumbUrl(dataset: string, path: string, size = 384): string {
-  return `/zentrainer/api/datasets/${encodeURIComponent(dataset)}/thumb?${new URLSearchParams({ path, size: String(size) })}`
+  return apiUrl(`/datasets/${encodeURIComponent(dataset)}/thumb?${new URLSearchParams({ path, size: String(size) })}`)
 }
 
 export const datasetsApi = {
@@ -317,7 +318,7 @@ export const datasetsApi = {
     for (const f of files) form.append('file', f, f.name)
     const query = into ? `?folder=${encodeURIComponent(into)}` : ''
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `/zentrainer/api${dsPath(name)}/upload${query}`)
+    xhr.open('POST', apiUrl(`${dsPath(name)}/upload${query}`))
     xhr.responseType = 'json'
     if (onSent) xhr.upload.onprogress = (e) => e.lengthComputable && onSent(e.loaded / e.total)
     return new Promise((resolve, reject) => {
@@ -332,7 +333,7 @@ export const datasetsApi = {
   async uploadControls(name: string, set: string, files: File[]): Promise<{ saved: string[]; errors: string[] }> {
     const form = new FormData()
     for (const f of files) form.append('file', f, f.name)
-    const res = await fetch(`/zentrainer/api${ctlPath(name, set)}`, { method: 'POST', body: form })
+    const res = await fetch(apiUrl(ctlPath(name, set)), { method: 'POST', body: form })
     if (!res.ok) throw new EngineError(res.statusText, res.status, null)
     return res.json()
   },

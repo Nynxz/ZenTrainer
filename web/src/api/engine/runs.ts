@@ -2,6 +2,7 @@
 
 import { getClientId } from '../comfy'
 import { call } from './client'
+import { apiUrl } from '@/api/prefix'
 import type { Preset, PresetKind, TrainSpec } from './spec'
 
 export type RunStatus =
@@ -161,13 +162,13 @@ export const runPath = (id: string) => `/runs/${encodeURIComponent(id)}`
 
 /** a link that saves one of the run's LoRAs (by its lora_name; the final if left out) */
 export const downloadUrl = (id: string, lora?: string) =>
-  `/zentrainer/api${runPath(id)}/download${lora ? `?lora=${encodeURIComponent(lora)}` : ''}`
+  apiUrl(`${runPath(id)}/download${lora ? `?lora=${encodeURIComponent(lora)}` : ''}`)
 
 /** a link that saves the run's settings as a file to share (engine sharing.py) */
-export const exportUrl = (id: string) => `/zentrainer/api${runPath(id)}/export`
+export const exportUrl = (id: string) => apiUrl(`${runPath(id)}/export`)
 /** an edit sample's input picture, as a thumbnail; `control` is the input it names, so a changed input is a new URL */
 export const sampleInputUrl = (id: string, index: number, control: string, size = 1024) =>
-  `/zentrainer/api${runPath(id)}/samples/${index}/input?${new URLSearchParams({ size: String(size), c: control })}`
+  apiUrl(`${runPath(id)}/samples/${index}/input?${new URLSearchParams({ size: String(size), c: control })}`)
 
 export interface SampleProgress {
   run_id: string

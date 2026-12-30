@@ -12,6 +12,7 @@ import { ZenButton, ZenInput, ZenModal, ZenSlider, ZenSwitch } from '@nynxz/zenk
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { EngineError, engine, thumbUrl, viewUrl, type DatasetItem } from '@/api/engine'
+import { apiUrl } from '@/api/prefix'
 import { remembered } from '@/lib/remembered'
 import { zoomOf } from '@/lib/zoom'
 import { ask, current as asking } from '@/lib/ask'
@@ -354,7 +355,7 @@ async function detect() {
     await new Promise<void>((res, rej) => {
       m.onload = () => res()
       m.onerror = () => rej(new Error('mask failed to load'))
-      m.src = `/zentrainer/api/segment/${job.job_id}.png`
+      m.src = apiUrl(`/segment/${job.job_id}.png`)
     })
     const c = wctx()
     c.drawImage(m, 0, 0, W.value, H.value)
