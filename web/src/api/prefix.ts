@@ -6,11 +6,15 @@ let prefixed = false
 /** Probe the server once: does it serve the /api-prefixed routes (ComfyUI 0.50+)? Call before any
  *  other URL helper; the API base is frozen for the life of the page. */
 export async function detectApiPrefix(): Promise<void> {
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), 4000)
   try {
-    const res = await fetch('/api/system_stats', { cache: 'no-store' })
+    const res = await fetch('/api/system_stats', { cache: 'no-store', signal: ctl.signal })
     prefixed = res.ok && (res.headers.get('content-type') ?? '').includes('json')
   } catch {
     prefixed = false
+  } finally {
+    clearTimeout(timer)
   }
 }
 

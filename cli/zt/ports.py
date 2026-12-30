@@ -50,6 +50,12 @@ def api_prefix(port: int) -> str:
     return p
 
 
+def forget(port: int) -> None:
+    """Drop the cached prefix so the next api_prefix() probes again: a different server (older
+    or newer ComfyUI) may now be answering on that port."""
+    _prefixes.pop(port, None)
+
+
 def remember(port: int) -> None:
     repo.RUNNING.parent.mkdir(exist_ok=True)
     repo.RUNNING.write_text(json.dumps({"port": port}) + "\n")

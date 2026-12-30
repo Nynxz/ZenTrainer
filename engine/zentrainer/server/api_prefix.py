@@ -15,7 +15,7 @@ _MIN = (0, 50, 0)
 def has_prefix() -> bool:
     try:
         from comfyui_version import __version__ as version
-    except Exception:
+    except ImportError:
         version = ""
     nums = tuple(int(x) for x in re.findall(r"\d+", version)[:3])
     if nums:
@@ -23,7 +23,7 @@ def has_prefix() -> bool:
     try:  # a build without comfyui_version.py: the attribute the 0.50 middleware adds
         import server
         return hasattr(server, "_unprefixed_api_routes")
-    except Exception:
+    except ImportError:
         return False
 
 

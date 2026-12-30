@@ -110,11 +110,14 @@ class Monitor(App):
             with urllib.request.urlopen(req, timeout=10) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code == 404:
+                ports.forget(self.port)  # route unavailable: maybe another server version on this port
             try:
                 return {"error": json.load(e).get("error") or e.reason}
             except Exception:
                 return {"error": str(e.reason)}
         except (urllib.error.URLError, OSError, ValueError):
+            ports.forget(self.port)
             return None
 
     def compose(self) -> ComposeResult:
