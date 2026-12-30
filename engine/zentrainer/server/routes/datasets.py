@@ -12,7 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from ...datasets import folders as datasets
-from .common import UPLOAD_MAX, _bad, _ds, _loopback, dataset_in_use, read_upload
+from .common import UPLOAD_MAX, _bad, _comfy_api, _ds, dataset_in_use, read_upload
 
 
 def register(server) -> None:
@@ -287,7 +287,7 @@ def register(server) -> None:
                                       "_meta": {"title": title}}},
                    "prompt_id": prompt_id, "client_id": client_id}
         async with aiohttp.ClientSession() as s:
-            async with s.post(_loopback(server) + "/prompt", json=payload) as r:
+            async with s.post(_comfy_api(server) + "/prompt", json=payload) as r:
                 result = await r.json()
         if r.status != 200:
             captioner.update(job, status="error", message=str(result.get("error")))
@@ -341,7 +341,7 @@ def register(server) -> None:
         payload = {"prompt": {"seg": {"class_type": "ZenSegmentSession", "inputs": {"job_id": job.job_id},
                                       "_meta": {"title": f"mask {name}"}}}, "prompt_id": str(uuid.uuid4())}
         async with aiohttp.ClientSession() as s:
-            async with s.post(_loopback(server) + "/prompt", json=payload) as r:
+            async with s.post(_comfy_api(server) + "/prompt", json=payload) as r:
                 res = await r.json()
         if r.status != 200:
             return _bad("ComfyUI rejected the segment job", 422, comfy=res)
@@ -409,7 +409,7 @@ def register(server) -> None:
             captioner.cancel(job)
             if was == "queued" and job.prompt_id:
                 async with aiohttp.ClientSession() as s:
-                    await s.post(_loopback(server) + "/queue", json={"delete": [job.prompt_id]})
+                    await s.post(_comfy_api(server) + "/queue", json={"delete": [job.prompt_id]})
             return web.json_response({"job": job.public()})
         if action == "undo":
             try:

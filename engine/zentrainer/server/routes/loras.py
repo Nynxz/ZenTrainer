@@ -12,6 +12,7 @@ from aiohttp import web
 
 from ... import paths
 from .common import _bad
+from ..api_prefix import prefix as api_prefix
 
 
 def register(server) -> None:
@@ -95,7 +96,7 @@ def register(server) -> None:
             file = img.pop("file", None)
             img["remote"] = img["url"] or None
             if file:
-                img["url"] = "/zentrainer/api/lora/example" + q + "&file=" + quote(file)
+                img["url"] = api_prefix() + "/zentrainer/api/lora/example" + q + "&file=" + quote(file)
         found = meta.find_preview(path)
         info.update(name=name, preview=found[1] if found else None, favorite=name in favorites.get_favorites())
         return web.json_response(info)

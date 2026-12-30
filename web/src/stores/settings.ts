@@ -4,6 +4,7 @@
 // The Settings page renders every entry, grouped by category.
 
 import { reactive, watch } from 'vue'
+import { comfyApi } from '@/api/prefix'
 
 export interface SettingOption<T> {
   value: T
@@ -123,7 +124,7 @@ export async function setSetting<K extends SettingId>(id: K, value: Values[K]): 
   settings[id] = value
   remember()
   try {
-    await fetch(`/settings/${encodeURIComponent(PREFIX + id)}`, { method: 'POST', body: JSON.stringify(value) })
+    await fetch(comfyApi(`/settings/${encodeURIComponent(PREFIX + id)}`), { method: 'POST', body: JSON.stringify(value) })
   } catch {
     // offline: kept locally, saved next time
   }
@@ -134,7 +135,7 @@ export async function initSettings(): Promise<void> {
   apply()
   watch(() => [settings.motion, settings.uiSize], apply)
   try {
-    const all = (await (await fetch('/settings')).json()) as Record<string, unknown>
+    const all = (await (await fetch(comfyApi('/settings'))).json()) as Record<string, unknown>
     for (const id of Object.keys(SETTINGS) as SettingId[]) {
       const v = all[PREFIX + id]
       if (v !== undefined && valid(id, v)) (settings as Record<SettingId, unknown>)[id] = v

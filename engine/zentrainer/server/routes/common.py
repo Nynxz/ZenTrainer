@@ -18,6 +18,7 @@ from aiohttp import web
 
 from ... import paths, safeio, state
 from ...datasets import folders as datasets
+from ..api_prefix import prefix as comfy_prefix
 
 
 WEB_DIST = Path(__file__).resolve().parents[4] / "web" / "dist"
@@ -179,7 +180,7 @@ async def _queue_session(server, run_id: str, name: str, client_id: str | None) 
         payload["client_id"] = client_id
     store.update(run_id, prompt_id=prompt_id, status="queued")
     async with aiohttp.ClientSession() as s:
-        async with s.post(_loopback(server) + "/prompt", json=payload) as r:
+        async with s.post(_comfy_api(server) + "/prompt", json=payload) as r:
             result = await r.json()
     if r.status != 200:
         store.update(run_id, status="rejected", message=str(result.get("error")))
@@ -194,7 +195,7 @@ async def _dequeue(server, run_id: str) -> web.Response:
     except (FileNotFoundError, ValueError):
         return _bad("run not found", 404)
     async with aiohttp.ClientSession() as s:
-        await s.post(_loopback(server) + "/queue", json={"delete": [prompt_id]})
+        await s.post(_comfy_api(server) + "/queue", json={"delete": [prompt_id]})
     store.update(run_id, status="stopped", message="removed from queue")
     return web.json_response({"ok": True})
 
@@ -323,6 +324,12 @@ def _loopback(server) -> str:
     if ":" in host:
         host = f"[{host}]"
     return f"http://{host}:{server.port}"
+
+
+def _comfy_api(server) -> str:
+    """ComfyUI's own routes over the loopback: /api on 0.50+, where the plain ones are
+    deprecated; older ComfyUI has only the plain ones."""
+    return _loopback(server) + comfy_prefix()
 
 
 _LOADED_AT = time.time()

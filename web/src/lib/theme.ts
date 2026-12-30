@@ -2,9 +2,10 @@
 //
 // Packs are shadcn-style semantic tokens (--background, --primary, ...). ZenKit's theme engine
 // writes them to :root, and zenAliases derives the --zen-* tokens zenkit-ui reads.
-// The engine serves the packs (/zentrainer/api/themes): the bundled set, a linked
+// The engine serves the packs (apiUrl('/themes')): the bundled set, a linked
 // ZenKit's, and the shared user drop-in folder, so there's no dependency on ZenKit.
 
+import { apiUrl, comfyApi } from '@/api/prefix'
 import { updateFavicon } from '@/lib/favicon'
 import {
   BASE_TOKENS as BASE_DARK,
@@ -89,7 +90,7 @@ export const currentModes = computed(() => packCards.value.find((p) => p.id === 
 export async function initTheme(): Promise<void> {
   let loaded: unknown[] = []
   try {
-    const res = await fetch('/zentrainer/api/themes')
+    const res = await fetch(apiUrl('/themes'))
     if (res.ok) loaded = (await res.json()).themes ?? []
   } catch {
     // engine unreachable
@@ -136,7 +137,7 @@ export async function initTheme(): Promise<void> {
   }
   // the copy saved with the ComfyUI user wins: the theme follows them to other browsers
   try {
-    const server = await (await fetch(`/settings/${SERVER_KEY}`)).json()
+    const server = await (await fetch(comfyApi(`/settings/${SERVER_KEY}`))).json()
     if (server && typeof server === 'object' && typeof server.id === 'string') saved = server
   } catch {
     // ComfyUI unreachable: the local copy will do
@@ -162,7 +163,7 @@ const hasCss = new Set<string>()
 async function packCss(id: string): Promise<string> {
   if (css.has(id) || !hasCss.has(id)) return css.get(id) ?? ''
   try {
-    const res = await fetch(`/zentrainer/api/themes/${encodeURIComponent(id)}/css`)
+    const res = await fetch(apiUrl(`/themes/${encodeURIComponent(id)}/css`))
     if (res.ok) css.set(id, await res.text())
   } catch {
     // engine unreachable: the pack's tokens still apply
@@ -212,7 +213,7 @@ export function setTheme(id: string, preferred: ThemeMode, save = true): void {
     // storage blocked
   }
   updateFavicon()
-  if (save) fetch(`/settings/${SERVER_KEY}`, { method: 'POST', body: JSON.stringify(currentTheme.value) }).catch(() => {})
+  if (save) fetch(comfyApi(`/settings/${SERVER_KEY}`), { method: 'POST', body: JSON.stringify(currentTheme.value) }).catch(() => {})
 }
 
 // What's selected has to read at a glance in every pack, but a pack's accent can sit almost on

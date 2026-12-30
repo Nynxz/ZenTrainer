@@ -4,6 +4,7 @@
 import { ZenEmpty } from '@nynxz/zenkit-ui'
 import { computed, onMounted, ref } from 'vue'
 import { engine, type AppInfo } from '@/api/engine'
+import { apiUrl } from '@/api/prefix'
 import TemplateCard from '@/components/TemplateCard.vue'
 
 const apps = ref<AppInfo[]>([])
@@ -24,7 +25,7 @@ onMounted(async () => {
 const FALLBACK: Record<string, string> = {
   'text-to-image': '/templates/image_z_image_turbo-1.webp',
 }
-const cover = (a: AppInfo) => (a.cover ? `/zentrainer/api/apps/${a.id}/cover` : (FALLBACK[a.id] ?? null))
+const cover = (a: AppInfo) => (a.cover ? apiUrl(`/apps/${a.id}/cover`) : (FALLBACK[a.id] ?? null))
 
 const CATEGORIES: Record<string, string> = { generate: 'Generate', train: 'Training', edit: 'Edit', caption: 'Caption' }
 const byCategory = computed(() => {

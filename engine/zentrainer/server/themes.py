@@ -14,6 +14,8 @@ import re
 import stat
 from pathlib import Path
 
+from .api_prefix import prefix
+
 BUNDLED = Path(__file__).resolve().parents[2] / "themes"
 
 
@@ -86,6 +88,8 @@ def list_themes(dirs: list[Path] | None = None, css: bool = True) -> list[dict]:
     out = []
     for pack, folder in _packs(dirs).values():
         _resolve_css(pack, folder)
+        if isinstance(pack.get("css"), str):
+            pack["css"] = _api_urls(pack["css"])
         if not css and "css" in pack:
             pack.pop("css")
             pack["has_css"] = True
@@ -101,7 +105,16 @@ def theme_css(theme_id: str, dirs: list[Path] | None = None) -> str | None:
     pack, folder = found
     _resolve_css(pack, folder)
     css = pack.get("css")
-    return css if isinstance(css, str) and css else None
+    return _api_urls(css) if isinstance(css, str) and css else None
+
+
+def _api_urls(css: str) -> str:
+    """A pack's CSS can point at engine routes (font faces under /zentrainer/api/themes/...);
+    on ComfyUI 0.50+ those live under /api too."""
+    p = prefix()
+    if not p or "/zentrainer/api/" not in css:
+        return css
+    return re.sub(r'(["\'(])/zentrainer/api/', lambda m: m.group(1) + p + "/zentrainer/api/", css)
 
 
 MAX_FONT_BYTES = 5 * 1024 * 1024

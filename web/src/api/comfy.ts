@@ -5,6 +5,8 @@
 // comfy-api-proxy) and has no object_info or local model listing. It's the right
 // tool later for running inference apps on Cloud; the local engine talks to ComfyUI.
 
+import { comfyApi } from '@/api/prefix'
+
 export interface ComfyMessage {
   type: string
   data: Record<string, unknown>
@@ -97,7 +99,7 @@ function connect(): void {
 
 /** The choices ComfyUI reports for one node input (models, dataset folders, enums). */
 export async function inputChoices(nodeClass: string, input: string): Promise<string[]> {
-  const res = await fetch(`/object_info/${encodeURIComponent(nodeClass)}`)
+  const res = await fetch(comfyApi(`/object_info/${encodeURIComponent(nodeClass)}`))
   if (!res.ok) return []
   const info = (await res.json())[nodeClass]
   const spec = info?.input?.required?.[input] ?? info?.input?.optional?.[input]
@@ -112,7 +114,7 @@ export async function inputChoices(nodeClass: string, input: string): Promise<st
 export async function uploadImage(file: File): Promise<string> {
   const body = new FormData()
   body.append('image', file)
-  const res = await fetch('/upload/image', { method: 'POST', body })
+  const res = await fetch(comfyApi('/upload/image'), { method: 'POST', body })
   if (!res.ok) throw new Error(`upload failed: ${res.status}`)
   const r = (await res.json()) as { name: string; subfolder?: string }
   return r.subfolder ? `${r.subfolder}/${r.name}` : r.name

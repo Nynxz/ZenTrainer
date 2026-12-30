@@ -26,6 +26,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Footer, Header, Label, Sparkline, Static
 
 from .api import STATUS_STYLE, TERMINAL, new_rows
+from . import ports
 from .ui import ACCENT, open_browser
 
 POLL = 2.0  # seconds
@@ -102,18 +103,21 @@ class Monitor(App):
 
     # ---- the API, from a worker thread: errors become None, never an exit -----------------------
     def _req(self, method: str, path: str, body=None):
-        url = f"http://127.0.0.1:{self.port}/zentrainer/api{path}"
+        url = f"http://127.0.0.1:{self.port}{ports.api_prefix(self.port)}/zentrainer/api{path}"
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code == 404:
+                ports.forget(self.port)  # route unavailable: maybe another server version on this port
             try:
                 return {"error": json.load(e).get("error") or e.reason}
             except Exception:
                 return {"error": str(e.reason)}
         except (urllib.error.URLError, OSError, ValueError):
+            ports.forget(self.port)
             return None
 
     def compose(self) -> ComposeResult:

@@ -14,6 +14,8 @@ import urllib.request
 
 from . import repo, ui
 
+_prefixes: dict[int, str] = {}  # port -> "/api" (ComfyUI 0.50+) or "" (older), once known
+
 
 def configured(port: int | None = None) -> int:
     return port or repo.local().get("port") or repo.lock()["port"]
@@ -21,11 +23,37 @@ def configured(port: int | None = None) -> int:
 
 def alive(port: int) -> bool:
     """A ZenTrainer answers there (not just anything)."""
+    for p in ("/api", ""):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{p}/zentrainer/api/health", timeout=1):
+                _prefixes[port] = p
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def api_prefix(port: int) -> str:
+    """"/api" on ComfyUI 0.50+, which serves every route there and deprecates the plain paths;
+    "" on older servers, which never had the prefixed ones."""
+    known = _prefixes.get(port)
+    if known is not None:
+        return known
+    p = ""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/zentrainer/api/health", timeout=1):
-            return True
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/system_stats", timeout=1) as r:
+            if r.status == 200 and "json" in (r.headers.get("Content-Type") or "").lower():
+                p = "/api"
     except Exception:
-        return False
+        pass
+    _prefixes[port] = p
+    return p
+
+
+def forget(port: int) -> None:
+    """Drop the cached prefix so the next api_prefix() probes again: a different server (older
+    or newer ComfyUI) may now be answering on that port."""
+    _prefixes.pop(port, None)
 
 
 def remember(port: int) -> None:
